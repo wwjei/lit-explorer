@@ -14,3 +14,6 @@ build/notices/
 mygo/frontend/
 mygo/mygo.ts
 mygo/mygo.json
+
+# 本机云文档联调：真实团队目录与凭据路径，只留在本机
+test/e2e/*.local.json

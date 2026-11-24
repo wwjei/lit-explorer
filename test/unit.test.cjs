@@ -20,7 +20,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { ROOT, run, ok, eq, eqJson, done, freshDir, linkDir } = require('./helpers.cjs');
+const { ROOT, run, ok, eq, eqJson, done, freshDir, linkDir, sseFrame } = require('./helpers.cjs');
 
 /**
  * 在沙箱里加载渲染进程的 IIFE 模块。
@@ -397,126 +397,6 @@ function loadRenderer() {
     fsApi.resetAllowedRoots();
   });
 
-  await run('S9', '目录插件契约、飞书接口、权限及凭据隔离', async () => {
-    const {createDirectoryPlugins, safeDocumentUrl, providers} = require('./host/directory-plugins');
-    const manifest = require('../src/shared/directory-providers.json');
-    const fixture = require('./fixtures/feishu-directory.json');
-    let state = {}, requests = [], mode = 'normal';
-    const store = {load: async()=>state, patch: async(p)=>{state={...state,...p};}};
-    const fetch = async(raw, options)=>{
-      const url=new URL(raw); requests.push({url,options});
-      if (mode==='auth') return new Response('{}',{status:401});
-      if (mode==='huge') return new Response('x'.repeat(2*1024*1024+1));
-      let data;
-      if (url.pathname.endsWith('batch_query')) data=JSON.parse(JSON.stringify(fixture.details));
-      else if (url.searchParams.get('folder_token')==='folderA') data=fixture.nestedPage;
-      else data=url.searchParams.get('page_token') ? fixture.lastPage : fixture.firstPage;
-      if (mode==='unsafe') data.data.metas[0].url='https://feishu.cn.evil.example/docx/docA';
-      return new Response(JSON.stringify(data));
-    };
-    const api=createDirectoryPlugins({store,fetch});
-    api.activate('/project-a');
-    const mount=await api.connect({providerId:'feishu-drive',rootId:'root',name:'资料库',token:'fixture-secret'});
-    eq('内置飞书插件可发现',api.providers()[0].id,'feishu-drive');
-    ok('设置中不包含访问令牌',!JSON.stringify(state).includes('fixture-secret'),state);
-    const first=await api.list(mount.id,'root','');
-    eq('列表标准化目录节点',first.entries[0].kind,'directory');
-    eq('连接首屏命中缓存，不重复请求',requests.length,1);
-    eq('分页标记来自官方响应字段',first.nextCursor,'next-page');
-    const second=await api.list(mount.id,'root',first.nextCursor);
-    eq('第二页正确归一化',second.entries[0].type,'sheet');
-    const nested=await api.list(mount.id,'folderA','');
-    eq('已发现的子目录可以浏览',nested.entries[0].id,'docB');
-    const opened=await api.open(mount.id,'docA');
-    eq('打开文档重新获取实际在线链接',opened.url,'https://tenant.feishu.cn/docx/docA');
-    eq('打开使用最新标题',opened.name,'设计说明（最新）');
-    const request=requests[requests.length-1];
-    eq('元数据接口是 POST',request.options.method,'POST');
-    eqJson('飞书请求开启 with_url',JSON.parse(request.options.body),{request_docs:[{doc_token:'docA',doc_type:'docx'}],with_url:true});
-    ok('认证仅发给固定 API 域名且不跟随重定向',requests.every(r=>r.url.origin==='https://open.feishu.cn'&&r.options.headers.Authorization==='Bearer fixture-secret'&&r.options.redirect==='error'));
-    async function rejected(title,fn,expected) { let code;try {await fn();}catch(err){code=err.code;}eq(title,code,expected); }
-    await rejected('不能查询未发现节点',()=>api.list(mount.id,'outside',''),'OUTSIDE_MOUNT');
-    await rejected('不能伪造其他目录的分页标记',()=>api.list(mount.id,'root','forged'),'OUTSIDE_MOUNT');
-    mode='unsafe';await rejected('不能打开伪装的文档域名',()=>api.open(mount.id,'docA'),'UNSAFE_URL');
-    mode='huge';await rejected('API 响应体有上限',()=>api.list(mount.id,'root','',true),'RESPONSE_TOO_LARGE');
-    mode='auth';await rejected('令牌过期使用稳定错误码',()=>api.list(mount.id,'root','',true),'AUTH_REQUIRED');
-    eq('令牌过期后清除连接',(await api.mounts())[0].connected,false);
-    mode='normal';await api.connect({id:mount.id,token:'fixture-secret'});
-    api.activate('/project-b');
-    await rejected('切项目后旧连接不能读取',()=>api.list(mount.id,'root',''),'AUTH_REQUIRED');
-    eq('其他项目不显示旧挂载',(await api.mounts()).length,0);
-    api.activate('/project-a');
-    eq('重开仅恢复配置，不恢复凭据',(await api.mounts())[0].connected,false);
-    await api.connect({id:mount.id,token:'fixture-secret'});
-    await api.remove(mount.id);
-    eq('移除后持久化记录清空',(await api.mounts()).length,0);
-    await rejected('移除后不再读取',()=>api.list(mount.id,'root',''),'AUTH_REQUIRED');
-    let invalid;try {safeDocumentUrl('file:///etc/passwd',manifest.providers[0]);}catch(err){invalid=err.code;}
-    eq('文档打开禁止本机文件协议',invalid,'UNSAFE_URL');
-    let bad;try{providers({...manifest,apiVersion:99});}catch(err){bad=err.code;}
-    eq('未知插件契约版本拒绝加载',bad,'PLUGIN_VERSION');
-    let release;
-    const pending=createDirectoryPlugins({store,fetch:(_u,options)=>new Promise((resolve,reject)=>{
-      release=()=>resolve(new Response(JSON.stringify(fixture.firstPage)));
-      options.signal.addEventListener('abort',()=>reject(new Error('aborted')));
-    })});
-    pending.activate('/project-a');
-    const connect=pending.connect({providerId:'feishu-drive',rootId:'root',name:'等待',token:'fixture-secret'});
-    while(!release) await new Promise(resolve=>setImmediate(resolve));
-    pending.activate('/project-b');
-    await rejected('切换项目会取消连接中的请求',()=>connect,'SUPERSEDED');
-    release=null; pending.activate('/project-a');
-    const cancelConnect=pending.connect({providerId:'feishu-drive',rootId:'root',name:'取消',token:'fixture-secret',attemptId:'attempt-a'});
-    while(!release) await new Promise(resolve=>setImmediate(resolve));
-    pending.cancel('attempt-a');
-    await rejected('关闭表单会取消验证中的连接',()=>cancelConnect,'SUPERSEDED');
-
-    // 用不同的 origin、路径和 JSON 字段验证宿主没有写死飞书协议。
-    const custom=JSON.parse(JSON.stringify(manifest)); const p=custom.providers[0];
-    p.id='fixture-provider';p.name='示例插件';p.apiOrigin='https://api.example.com';p.documentHosts=['docs.example.com'];p.success={field:'status',value:'ok'};
-    p.list.path='/v1/folders/$nodeId/items';p.list.query={cursor:'$cursor'};p.list.entries='payload.nodes';p.list.cursor='payload.cursor';p.list.hasMore='payload.more';p.list.fields={id:'id',name:'label',type:'kind',url:'link'};
-    p.details.path='/v1/metadata';p.details.entries='payload.nodes';p.details.fields=p.list.fields;
-    const generic=createDirectoryPlugins({store,manifest:custom,fetch:async(url)=>{
-      ok('其他插件可使用自己的 API 路径',url.startsWith('https://api.example.com/v1/folders/root/items'),url);
-      return new Response(JSON.stringify({status:'ok',payload:{nodes:[{id:'example',label:'通用节点',kind:'folder'}],more:false}}));
-    }});
-    generic.activate('/generic');
-    const example=await generic.connect({providerId:'fixture-provider',rootId:'root',name:'通用来源',token:'fixture-secret'});
-    eq('同一插件宿主可加载不同服务的字段映射',(await generic.list(example.id,'root','')).entries[0].name,'通用节点');
-  });
-
-  await run('S10', 'Wiki 目录挂载与移除单文档入口', async () => {
-    const {createDirectoryPlugins}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/feishu-directory.json');
-    let state={},calls=[];
-    const api=createDirectoryPlugins({store:{load:async()=>state,patch:async(p)=>{state={...state,...p};}},fetch:async(raw,options)=>{
-      const url=new URL(raw);calls.push({url,options});let data;
-      if(url.pathname.endsWith('get_node')) data=fixture.wikiRoot;
-      else if(url.pathname.includes('/wiki/')) data=fixture.wikiPage;
-      else {
-        const doc=JSON.parse(options.body).request_docs[0];
-        data={code:0,data:{metas:[{doc_token:doc.doc_token,doc_type:doc.doc_type,title:'在线文档 '+doc.doc_token,url:'https://tenant.feishu.cn/docx/'+doc.doc_token}]}};
-      }
-      return new Response(JSON.stringify(data));
-    }});
-    api.activate('/specific');
-    for (const providerId of ['feishu-document','feishu-wiki-document']) {
-      let error; try { await api.connect({providerId,rootId:'docA',token:'fixture-secret'}); } catch (err) {error=err.code;}
-      eq('已取消单文档入口 '+providerId,error,'BAD_REQUEST');
-    }
-    const wiki=await api.connect({providerId:'feishu-wiki',rootId:'https://tenant.feishu.cn/wiki/wikiRoot',name:'我的 Wiki 目录',token:'fixture-secret'});
-    eq('Wiki 节点作为目录入口',wiki.rootKind,'directory');
-    const page=await api.list(wiki.id,'wikiRoot','');
-    eq('Wiki 目录返回子节点',page.entries[0].id,'wikiChild');
-    eq('Wiki 叶子文档可直接点击打开',page.entries[0].kind,'document');
-    eq('Wiki 子节点保留实际文档标识',page.entries[0].documentId,'wikiDocChild');
-    ok('Wiki 查询绑定解析得到的知识空间',calls.some(c=>c.url.pathname==='/open-apis/wiki/v2/spaces/space123/nodes'&&c.url.searchParams.get('parent_node_token')==='wikiRoot'));
-    eq('Wiki 节点自身也能打开文档',(await api.open(wiki.id,'wikiRoot')).url,'https://tenant.feishu.cn/docx/wikiDocRoot');
-    eq('Wiki 子项打开实体文档链接',(await api.open(wiki.id,'wikiChild')).url,'https://tenant.feishu.cn/docx/wikiDocChild');
-    eq('Wiki 目录详情来自节点接口',(await api.details(wiki.id,'wikiRoot')).name,'知识库入口');
-    ok('文档与目录配置均不包含令牌',!JSON.stringify(state).includes('fixture-secret'));
-  });
-
   await run('S12', '内置金山插件：浏览器授权、目录与独立文件夹', async () => {
     const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
     const fixture=require('./fixtures/kdocs-skill.json');
@@ -526,7 +406,9 @@ function loadRenderer() {
       let data;
       if(url.hostname==='api.wps.cn') data=fixture.authorized;
       else data=fixture[mode]|| (body.tool==='get_file_link'?fixture.link:body.tool==='get_file_info'?(body.args.file_id==='folder_A'?fixture.folderDetails:fixture.fileDetails):body.tool==='list_files'?fixture.nestedPage:body.args.page_token?fixture.lastPage:fixture.firstPage);
-      return new Response(JSON.stringify(data));
+      // 官方工具端点以 SSE 返回业务结果，只有交换端点返回普通 JSON。
+      if(url.hostname==='api.wps.cn') return new Response(JSON.stringify(data));
+      return new Response(sseFrame(data));
     }});
     api.activate('/kdocs');
     const descriptor=api.providers().find(p=>p.id==='kdocs-skill');
@@ -557,11 +439,12 @@ function loadRenderer() {
     eq('文件不能作为目录项',(await invokeDirectoryPlugin(api,'pin',{mountId:root.id,nodeId:'file_A'})).error,'BAD_REQUEST');
     await api.remove(root.id);
     eq('移除原入口后仍可打开',(await api.open(pinned.id,'file_A')).url,'https://www.kdocs.cn/l/fixtureDoc');
-    ok('只调用四个读取工具',calls.filter(c=>c.url.hostname==='mcp-center.wps.cn').every(c=>['list_my_files','list_files','get_file_info','get_file_link'].includes(c.body.tool)));
+    ok('只调用固定读取工具',calls.filter(c=>c.url.hostname==='mcp-center.wps.cn').every(c=>['list_my_files','list_files','get_file_info','get_file_link','read_file'].includes(c.body.tool)));
     ok('协议使用固定 HTTPS 端点且禁止重定向',calls.every(c=>c.url.protocol==='https:'&&c.options.redirect==='error'));
     ok('普通项目设置中没有凭据',!JSON.stringify(saved).includes('skill-fixture-secret'));
     mode='limited';eq('限流归一化',(await invokeDirectoryPlugin(api,'list',{mountId:pinned.id,nodeId:'folder_A',refresh:true})).error,'RATE_LIMITED');
     mode='forbidden';eq('权限归一化',(await invokeDirectoryPlugin(api,'open',{mountId:pinned.id,nodeId:'file_A'})).error,'FORBIDDEN');
+    mode='notFound';eq('无效对象标识归一化为不存在',(await invokeDirectoryPlugin(api,'open',{mountId:pinned.id,nodeId:'file_A'})).error,'NOT_FOUND');
     mode='expired';eq('失效令牌断开连接',(await invokeDirectoryPlugin(api,'list',{mountId:pinned.id,nodeId:'folder_A',refresh:true})).error,'AUTH_REQUIRED');
     eq('失效凭据从安全存储移除',secure,null);
   });
@@ -606,74 +489,20 @@ function loadRenderer() {
     await blocked.start({attemptId:'pending'});clock+=1000;const pending=blocked.poll('pending');
     await Promise.resolve();blocked.clear();
     await reject('关闭授权中断在途请求',()=>pending,'SUPERSEDED');
+    // 官方工具端点以 SSE 回报：业务结果在 event:result 帧，event:finish 帧只表示结束。
+    const sse=createKdocsPlugin({now:()=>clock,credentials:store,fetch:async()=>new Response(sseFrame({code:0,data:{drive_id:'drive_A',items:[{id:'file_A',name:'接口说明',type:'file',drive_id:'drive_A',mtime:1700000030}],next_page_token:''}}))});
+    await sse.start({attemptId:'sse'});
+    const listed=await sse.invoke('list',{id:'@my-documents'},'',new AbortController().signal,'');
+    eq('SSE 结果帧可读出目录项',listed.data.items.length,1);
+    eq('SSE 结果帧可读出条目标识',listed.data.items[0].id,'file_A');
+    const finishOnly=createKdocsPlugin({now:()=>clock,credentials:store,fetch:async()=>new Response('event:finish\ndata:{"code":0,"msg":"success","type":"finish"}\n\n')});
+    await finishOnly.start({attemptId:'finish'});
+    await reject('只有结束帧视为没有结果',()=>finishOnly.invoke('list',{id:'@my-documents'},'',new AbortController().signal,''),'BAD_RESPONSE');
+    const errorFrame=createKdocsPlugin({now:()=>clock,credentials:store,fetch:async()=>new Response(sseFrame({code:400006,msg:'token expired'}))});
+    await errorFrame.start({attemptId:'error'});
+    await reject('SSE 错误帧归一化为需要登录',()=>errorFrame.invoke('list',{id:'@my-documents'},'',new AbortController().signal,''),'AUTH_REQUIRED');
   });
 
-  await run('S11', '飞书设备授权：本机凭据、注册、取消与刷新', async () => {
-    const { createFeishuAuth, verificationURL } = require('./host/feishu-auth');
-    const fixture = require('./fixtures/feishu-auth.json');
-    let clock = 100000, queue = [], calls = [];
-    const auth = createFeishuAuth({ now: () => clock, fetch: async (raw, options) => {
-      calls.push({ url: raw, form: Object.fromEntries(new URLSearchParams(options.body)), headers: options.headers });
-      return new Response(JSON.stringify(queue.shift()), { status: 200 });
-    } });
-    const rejected = async (label, task, code) => {
-      let actual; try { await task(); } catch (err) { actual = err.code; } eq(label, actual, code);
-    };
-    queue = [fixture.registration, fixture.registered, fixture.device, fixture.pending, fixture.slow, fixture.token];
-    const started = await auth.start({mode:'personal',attemptId:'attempt'});
-    eq('先创建本机个人应用', started.phase, 'registration');
-    ok('注册链接只指向飞书官方', started.url.startsWith('https://open.feishu.cn/page/cli?'));
-    eq('提前轮询不发送网络请求', (await auth.poll('attempt')).phase, 'registration');
-    eq('宿主执行轮询间隔', calls.length, 1);
-    clock += 1000;
-    eq('创建应用后进入设备授权', (await auth.poll('attempt')).phase, 'authorization');
-    eq('只读权限声明一致', calls[2].form.scope, require('../src/shared/feishu-auth.json').scopes);
-    ok('应用密钥仅发给认证端点', calls[2].headers.Authorization.startsWith('Basic '));
-    clock += 1000; eq('等待确认', (await auth.poll('attempt')).phase, 'authorization');
-    clock += 1000; eq('slow_down 增加轮询间隔', (await auth.poll('attempt')).interval, 6);
-    clock += 6000;
-    const ready = await auth.poll('attempt');
-    eq('用户确认后已就绪', ready.phase, 'ready');
-    ok('界面响应不含凭据', !/access-fixture|refresh-fixture|local-app-secret|login-device/.test(JSON.stringify(ready)));
-    const credential = auth.take('attempt'), controller = new AbortController();
-    await rejected('授权结果只能交给一个挂载', () => auth.take('attempt'), 'AUTH_REQUIRED');
-    eq('宿主内部领取 Bearer 令牌', await credential.token(controller.signal), 'access-fixture');
-    clock += 100000; queue = [fixture.refreshed];
-    eqJson('并发读取共享一次刷新', await Promise.all([credential.token(controller.signal), credential.token(controller.signal)]), ['access-refreshed','access-refreshed']);
-    eq('刷新使用 refresh_token', calls.at(-1).form.grant_type, 'refresh_token');
-    eq('旋转前使用当前刷新令牌', calls.at(-1).form.refresh_token, 'refresh-fixture');
-    const before = calls.length;
-    await credential.token(controller.signal); eq('有效期内不重复刷新', calls.length, before);
-    clock += 7200000; queue = [fixture.denied];
-    await rejected('刷新被撤销后要求重新授权', () => credential.token(controller.signal), 'AUTH_REQUIRED');
-    const revokedCalls = calls.length;
-    await rejected('已失效凭据不反复交换', () => credential.token(controller.signal), 'AUTH_REQUIRED');
-    eq('撤销后不再发送刷新请求', calls.length, revokedCalls);
-    controller.abort(); await rejected('断开连接后禁止读取凭据', () => credential.token(controller.signal), 'SUPERSEDED');
-    queue = [fixture.device, fixture.denied];
-    await auth.start({mode:'application',attemptId:'denied',appId:'cli_fixture',appSecret:'own-secret'}); clock += 1000;
-    await rejected('拒绝授权只返回稳定错误码', () => auth.poll('denied'), 'AUTH_DENIED');
-    queue = [fixture.device];
-    await auth.start({mode:'application',attemptId:'expired',appId:'cli_fixture',appSecret:'own-secret'}); clock += 241000;
-    await rejected('设备码到期终止', () => auth.poll('expired'), 'AUTH_EXPIRED');
-    queue = [fixture.device, {...fixture.token, token_type:'DPoP'}];
-    await auth.start({mode:'application',attemptId:'dpop',appId:'cli_fixture',appSecret:'own-secret'}); clock += 1000;
-    await rejected('不把 DPoP 当作 Bearer', () => auth.poll('dpop'), 'AUTH_UNSUPPORTED');
-    queue = [fixture.device];
-    await auth.start({mode:'application',attemptId:'cancel',appId:'cli_fixture',appSecret:'own-secret'}); auth.clear();
-    await rejected('切项目清除待授权凭据', () => auth.poll('cancel'), 'AUTH_REQUIRED');
-    for (const url of ['https://evil.test/auth','https://accounts.feishu.cn.evil.test','https://x@accounts.feishu.cn','http://accounts.feishu.cn']) {
-      await rejected('拒绝不可信授权地址 '+url, () => verificationURL(url), 'UNSAFE_URL');
-    }
-    let inFlight;
-    const blocked = createFeishuAuth({ fetch: (_url, options) => new Promise((_resolve,reject) => {
-      inFlight = options.signal; options.signal.addEventListener('abort', () => reject(new Error('abort')));
-    }) });
-    const job = blocked.start({mode:'personal',attemptId:'blocked'});
-    blocked.cancel('blocked');
-    await rejected('关闭表单中止 begin 请求', () => job, 'SUPERSEDED');
-    ok('底层请求被取消', inFlight.aborted);
-  });
 
   await run('S14', '保存状态机：撤销、合并、冲突、重试和销毁', async () => {
     const sandbox = { window: { PV: {} } };
@@ -738,39 +567,110 @@ function loadRenderer() {
     eq('销毁窗格不再被 poll 更新',pane.changed,false);
   });
 
+
   await run('S16', '目录缓存 48 小时、文件夹分页失效与旧响应隔离', async () => {
     const {createDirectoryPlugins}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/feishu-directory.json');
-    let now=0, state={}, calls=0, cursor='next-page', hold=false, release;
-    const api=createDirectoryPlugins({cacheNow:()=>now,store:{load:async()=>state,patch:async(p)=>{state={...state,...p};}},fetch:async(raw)=>{
-      calls++;const url=new URL(raw);
-      if(hold && url.searchParams.get('page_token')) { hold=false; return new Promise(resolve=>{release=()=>resolve(new Response(JSON.stringify(fixture.lastPage)));}); }
-      const page=url.searchParams.get('folder_token')==='folderA'?fixture.nestedPage:url.searchParams.get('page_token')?fixture.lastPage:structuredClone(fixture.firstPage);
-      if(page.data.has_more) page.data.next_page_token=cursor;
-      return new Response(JSON.stringify(page));
-    }});
+    const {sseFrame}=require('./helpers.cjs');
+    const fixture=require('./fixtures/kdocs-skill.json');
+    let now=0, state={}, calls=0, cursor='next-page', hold='', release;
+    let secure={token:'skill-fixture-secret',expiresAt:10**12};
+    const api=createDirectoryPlugins({authNow:()=>now,cacheNow:()=>now,
+      kdocsCredentials:{load:async()=>secure,save:async(v)=>{secure=v;return true;},remove:async()=>{secure=null;}},
+      store:{load:async()=>state,patch:async(p)=>{state={...state,...p};}},
+      fetch:async(raw,options)=>{
+        calls++;const url=new URL(raw);const body=JSON.parse(options.body);let data;
+        if(url.hostname==='api.wps.cn') data=fixture.authorized;
+        else if(body.tool==='list_files'&&body.args.parent_id==='folder_A') data=fixture.nestedPage;
+        else if(body.args.page_token&&body.args.page_token===hold){
+          hold='';
+          return new Promise(resolve=>{release=()=>resolve(new Response(sseFrame({code:0,data:{items:[],next_page_token:''}})));});
+        }
+        else if(body.args.page_token) data={code:0,data:{items:[],next_page_token:''}};
+        else data={...structuredClone(fixture.firstPage),data:{...fixture.firstPage.data,next_page_token:cursor}};
+        return new Response(sseFrame(data));
+      }});
     api.activate('/cache');
-    const mount=await api.connect({providerId:'feishu-drive',rootId:'root',name:'cache',token:'fixture'});
-    await api.list(mount.id,'root','next-page');await api.list(mount.id,'folderA','');
+    const root='@my-documents';
+    const mount=await api.connect({providerId:'kdocs-skill',name:'cache'});
+    await api.list(mount.id,root,'next-page');await api.list(mount.id,'folder_A','');
     const initial=calls;
     now=47*60*60*1000;
-    await api.list(mount.id,'root','');await api.list(mount.id,'root','next-page');await api.list(mount.id,'folderA','');
+    await api.list(mount.id,root,'');await api.list(mount.id,root,'next-page');await api.list(mount.id,'folder_A','');
     eq('47 小时内各分页仍复用缓存',calls,initial);
     now=48*60*60*1000;
-    await api.list(mount.id,'root','');eq('恰好 48 小时不再命中',calls,initial+1);
-    await api.list(mount.id,'folderA',''); // 重建独立子目录缓存。
-    const childCalls=calls;
-    cursor='next-v2';await api.list(mount.id,'root','',true);
-    await api.list(mount.id,'folderA','');eq('刷新父目录不清其他文件夹缓存',calls,childCalls+1);
-    let error;try{await api.list(mount.id,'root','next-page');}catch(err){error=err.code;}
+    await api.list(mount.id,root,'');eq('恰好 48 小时不再命中',calls,initial+1);
+    await api.list(mount.id,'folder_A','');
+    cursor='next-v2';
+    await api.list(mount.id,root,'',true);
+    const afterRefresh=calls;
+    await api.list(mount.id,'folder_A','');eq('刷新父目录不清其他文件夹缓存',calls,afterRefresh);
+    let error;try{await api.list(mount.id,root,'next-page');}catch(err){error=err.code;}
     eq('刷新清除该文件夹旧分页游标',error,'OUTSIDE_MOUNT');
-    hold=true;
-    const stale=api.list(mount.id,'root','next-v2').then(()=>'',err=>err.code);
+    const refreshed=await api.list(mount.id,root,'');
+    eq('刷新后游标由服务端重新给出',refreshed.nextCursor,'next-v2');
+    hold='next-v2';
+    const stale=api.list(mount.id,root,'next-v2').then(()=>'',err=>err.code);
     await Promise.resolve();
-    cursor='next-v3';await api.list(mount.id,'root','',true);release();
+    cursor='next-v3';
+    await api.list(mount.id,root,'',true);
+    release();
     eq('刷新前发出的旧页不能重建缓存',await stale,'SUPERSEDED');
-    const fresh=await api.list(mount.id,'root','');eq('最新第一页游标保留',fresh.nextCursor,'next-v3');
-    const before=calls;await api.list(mount.id,'root','next-v3');eq('新分页重新从服务获取',calls,before+1);
+    const fresh=await api.list(mount.id,root,'');eq('最新第一页游标保留',fresh.nextCursor,'next-v3');
+    const before=calls;await api.list(mount.id,root,'next-v3');eq('新分页重新从服务获取',calls,before+1);
+  });
+  await run('S17', '团队文档库、文件夹链接与分享链接的入口解析', async () => {
+    const {createDirectoryPlugins,providers}=require('./host/directory-plugins');
+    const {sseFrame}=require('./helpers.cjs');
+    const fixture=require('./fixtures/kdocs-skill.json');
+    let state={},calls=[],secure={token:'skill-fixture-secret',expiresAt:Date.now()+3600*1000},readFails=false;
+    const api=createDirectoryPlugins({kdocsCredentials:{load:async()=>secure,save:async(v)=>{secure=v;return true;},remove:async()=>{secure=null;}},
+      store:{load:async()=>state,patch:async(p)=>{state={...state,...p};}},
+      fetch:async(raw,options)=>{
+        const url=new URL(raw),body=JSON.parse(options.body);calls.push({url,body});
+        let data;
+        if(url.hostname==='api.wps.cn') data=fixture.authorized;
+        else if(body.tool==='get_file_info') data=body.args.file_id==='teamChild'?fixture.teamChildDetails:fixture.teamFolderDetails;
+        else if(body.tool==='get_doclib_meta') data=fixture.teamDriveMeta;
+        else if(body.tool==='list_files') data=body.args.parent_id==='0'?fixture.teamRootPage:fixture.teamPage;
+        else if(body.tool==='read_file') { eq('快捷方式用 link_id 解析目标',body.args.link_id,'teamLinkX'); data=readFails?fixture.notFound:fixture.teamShortcutRead; }
+        else if(body.tool==='get_file_link') data=body.args.file_id==='teamTarget'?fixture.teamShortcutTargetLink:fixture.teamShortcutLink;
+        else throw new Error('unexpected tool '+body.tool);
+        return new Response(sseFrame(data));
+      }});
+    api.activate('/team');
+    const mount=await api.connect({providerId:'kdocs-skill',rootId:'https://365.kdocs.cn/ent/10000001/9000000001/7000000001'});
+    eq('URL 数字文件夹 ID 解析成接口真实 ID',mount.rootId,'teamFolderX');
+    eq('团队盘身份随挂载保存',mount.scopeId,'9000000001');
+    eq('挂载名称采用文件夹名',mount.name,'AI应用');
+    const page=await api.list(mount.id,mount.rootId,'');
+    eq('团队目录子文件夹可展开',page.entries[0].kind,'directory');
+    eq('团队目录文件是文档',page.entries[1].kind,'document');
+    eq('团队子目录保留盘身份',page.entries[0].scopeId,'9000000001');
+    eq('快捷方式保留 link_id',page.entries[2].linkId,'teamLinkX');
+    readFails=true;
+    const fallback=await api.open(mount.id,'teamShortcut');
+    eq('目标解析失败时退回快捷方式入口',fallback.url,'https://www.kdocs.cn/l/teamLinkX');
+    eq('退回入口时 Wiki 也用快捷方式',fallback.wikiUrl,'https://www.kdocs.cn/wiki/l/0lteamLinkX');
+    readFails=false;
+    const shortcut=await api.open(mount.id,'teamShortcut');
+    eq('快捷方式解析到实际文档链接',shortcut.url,'https://www.kdocs.cn/l/teamTargetLink');
+    eq('快捷方式用实际文档名',shortcut.name,'Wiki 索引.otl');
+    eq('快捷方式 Wiki 用实际文档 link_id',shortcut.wikiUrl,'https://www.kdocs.cn/wiki/l/0lteamTargetLink');
+    ok('解析快捷方式只读取目录，不写入',calls.filter(c=>c.body.tool==='read_file').every(c=>c.body.args.enable_upload_medias===false));
+    const pinned=await api.pin(mount.id,'teamChild');
+    eq('子目录加入快速访问带盘身份',pinned.scopeId,'9000000001');
+    const library=await api.connect({providerId:'kdocs-skill',rootId:'https://365.kdocs.cn/ent/10000001/9000000001'});
+    eq('团队文档库根以盘名命名',library.name,'示例团队');
+    eq('团队文档库根用 0 表示',library.rootId,'0');
+    const libraryPage=await api.list(library.id,'0','');
+    eq('团队文档库根可列目录',libraryPage.entries[0].kind,'directory');
+    const shared=await api.connect({providerId:'kdocs-skill',rootId:'https://www.kdocs.cn/l/teamShareX'});
+    eq('分享链接解析成实体文件夹',shared.rootId,'teamFolderX');
+    let error;try{await api.connect({providerId:'kdocs-skill',rootId:'https://www.kdocs.cn/p/123456'});}catch(err){error=err.code;}
+    eq('不支持的链接给出固定错误码',error,'KDOCS_LINK_UNSUPPORTED');
+    let manifest;try{providers({...require('../src/shared/directory-providers.json'),providers:[{transport:'feishu-drive'}]});}catch(err){manifest=err.code;}
+    eq('清单里只接受金山读取链路',manifest,'PLUGIN_MANIFEST');
+    ok('挂载配置不含访问令牌',!JSON.stringify(state).includes('skill-fixture-secret'));
   });
 
   done();

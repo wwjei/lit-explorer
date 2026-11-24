@@ -10,37 +10,17 @@ const remoteID = (v) => text(v) && v !== '.' && v !== '..' && !/[\/\\\s?#]/.test
 const id = (v) => /^[A-Za-z0-9_-]{1,256}$/.test(v || '') ? v : '';
 
 // 只从应用自带的清单注册插件；页面不能注册 API 域名或请求模板。
+// 当前唯一的读取链路是金山云文档，飞书支持已移除。
 function providers(manifest = catalog) {
   if (manifest.apiVersion !== 1 || !Array.isArray(manifest.providers)) throw fail('PLUGIN_VERSION');
   const registry = new Map();
   for (const p of manifest.providers) {
-    if (p.transport === 'kdocs-skill') {
-      if (p.id !== 'kdocs-skill' || registry.has(p.id) || p.root?.kind !== 'directory' || p.list?.operation !== 'list' || p.details?.operation !== 'details' || p.documentLink?.operation !== 'open' || !p.documentHosts?.length) throw fail('PLUGIN_MANIFEST');
-      registry.set(p.id,p); continue;
-    }
-    const url = new URL(p.apiOrigin);
-    if (!id(p.id) || registry.has(p.id) || url.protocol !== 'https:' || url.origin !== p.apiOrigin
-      || url.username || !Array.isArray(p.documentHosts) || !p.documentHosts.length || !p.success || !p.success.field || !p.root || p.root.kind !== 'directory') throw fail('PLUGIN_MANIFEST');
-    for (const op of [p.list, ...(p.details ? [p.details] : []), ...(p.initialize ? [p.initialize] : [])]) {
-      if (!op || !['GET', 'POST'].includes(op.method) || !/^\/(?!\/)[a-z0-9_/$:.-]+$/i.test(op.path) || op.path.split('/').includes('..')
-        || !op.fields || !op.entries) throw fail('PLUGIN_MANIFEST');
-    }
-    if (!p.details && !p.documentLink) throw fail('PLUGIN_MANIFEST');
-    if (p.documentLink && (!['GET', 'POST'].includes(p.documentLink.method) || !/^\/(?!\/)[a-z0-9_/$:.-]+$/i.test(p.documentLink.path) || p.documentLink.path.split('/').includes('..') || !p.documentLink.url)) throw fail('PLUGIN_MANIFEST');
-    if (p.authentication && (p.authentication.type !== 'query' || p.authentication.parameter !== 'access_token')) throw fail('PLUGIN_MANIFEST');
-    if (p.list.pagination && p.list.pagination.type !== 'offset-filter') throw fail('PLUGIN_MANIFEST');
+    if (p.transport !== 'kdocs-skill' || p.id !== 'kdocs-skill' || registry.has(p.id) || p.root?.kind !== 'directory'
+      || p.list?.operation !== 'list' || p.details?.operation !== 'details' || p.documentLink?.operation !== 'open'
+      || (p.library && p.library.operation !== 'library') || !p.documentHosts?.length) throw fail('PLUGIN_MANIFEST');
     registry.set(p.id, p);
   }
   return registry;
-}
-function substitute(value, vars) {
-  if (typeof value === 'string') {
-    if (value.startsWith('$')) { if (!(value.slice(1) in vars)) throw fail('PLUGIN_TEMPLATE'); return vars[value.slice(1)]; }
-    return value;
-  }
-  if (Array.isArray(value)) return value.map((v) => substitute(v, vars));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substitute(v, vars)]));
-  return value;
 }
 function safeDocumentUrl(raw, provider) {
   if (!text(raw, 4096)) throw fail('UNSAFE_URL');
@@ -57,7 +37,7 @@ function normalize(raw, provider, fields) {
     node[key] = key === 'modifiedAt' && Number.isFinite(value) ? String(value) : key === 'hasChildren' && typeof value === 'boolean' ? value : text(value, key === 'url' ? 4096 : 256);
   }
   if (!remoteID(node.id) || !remoteID(node.type) || !node.name) throw fail('BAD_RESPONSE');
-  for (const key of ['scopeId', 'documentId', 'documentType']) if (node[key] && !remoteID(node[key])) throw fail('BAD_RESPONSE');
+  for (const key of ['scopeId', 'documentId', 'documentType', 'linkId']) if (node[key] && !remoteID(node[key])) throw fail('BAD_RESPONSE');
   node.kind = node.type === provider.directoryType && node.hasChildren !== false ? 'directory' : 'document';
   // 不把 API 返回的任意链接直接交给网页视图。
   if (node.url) node.url = safeDocumentUrl(node.url, provider);
@@ -65,23 +45,31 @@ function normalize(raw, provider, fields) {
 }
 
 function rootConfig(provider, raw) {
-  let rootId = raw || provider.root.defaultId, rootType = provider.root.defaultType;
+  let rootId = raw || provider.root.defaultId, scopeId = '', linkId = '';
+  const rootType = provider.root.defaultType;
   if (/^https:/i.test(raw || '')) {
     const url = new URL(safeDocumentUrl(raw, provider));
-    const path = url.pathname.replace(/^\/|\/$/g, '');
-    const prefix = Object.keys(provider.root.urlTypes).find((p) => path.startsWith(p + '/'));
-    if (!prefix) throw fail('BAD_REQUEST');
-    rootType = provider.root.urlTypes[prefix];
-    try { rootId = decodeURIComponent(path.slice(prefix.length + 1)); } catch { throw fail('BAD_REQUEST'); }
+    const segments = url.pathname.split('/').filter(Boolean).map((part) => {
+      try { return decodeURIComponent(part); } catch { throw fail('BAD_REQUEST'); }
+    });
+    if (segments[0] === 'ent' && segments.length >= 3) {
+      // https://365.kdocs.cn/ent/<company>/<drive>[/<folder>]
+      scopeId = segments[2];
+      rootId = segments[3] || '0';
+    } else if (segments[0] === 'l' && segments.length >= 2) {
+      // 分享链接：交给 get_file_info 用 link_id 解析实体。
+      rootId = linkId = segments[1];
+    } else {
+      throw fail('KDOCS_LINK_UNSUPPORTED');
+    }
   }
-  if (!remoteID(rootId) || !remoteID(rootType)) throw fail('BAD_REQUEST');
-  return { rootId, rootType };
+  if (!remoteID(rootId) || (scopeId && !remoteID(scopeId)) || !remoteID(rootType)) throw fail('BAD_REQUEST');
+  return { rootId, rootType, scopeId, linkId };
 }
 
 function createDirectoryPlugins({ store, fetch: fetcher = globalThis.fetch, manifest = catalog, authNow, cacheNow = Date.now, kdocsCredentials, kdocs: injectedPlugin }) {
   const registry = providers(manifest);
   const kdocs = injectedPlugin || require('./kdocs-plugin').createKdocsPlugin({ credentials: kdocsCredentials, fetch: fetcher, now: authNow });
-  const auth = require('./feishu-auth').createFeishuAuth({ fetch: fetcher, now: authNow });
   let project = '';
   let generation = 0;
   let saved = [];
@@ -89,7 +77,7 @@ function createDirectoryPlugins({ store, fetch: fetcher = globalThis.fetch, mani
   const connecting = new Set();
   let mutations = Promise.resolve();
   const key = (p) => process.platform === 'win32' ? p.toLowerCase() : p;
-  function disconnectAll() { auth.clear(); kdocs.clear(); for (const s of [...sessions.values(), ...connecting]) s.abort.abort(); sessions.clear(); connecting.clear(); }
+  function disconnectAll() { kdocs.clear(); for (const s of [...sessions.values(), ...connecting]) s.abort.abort(); sessions.clear(); connecting.clear(); }
   function activate(root) { disconnectAll(); project = root; generation++; saved = []; }
   async function mounts() {
     const root = project, seq = generation;
@@ -120,64 +108,12 @@ function createDirectoryPlugins({ store, fetch: fetcher = globalThis.fetch, mani
   async function request(s, op, node, cursor = '') {
     if (s.abort.signal.aborted) throw fail('SUPERSEDED');
     if (s.pending >= 4) throw fail('BUSY');
-    if (s.provider.transport === 'kdocs-skill') {
-      s.pending++;
-      try { return await kdocs.invoke(op.operation, node, cursor, s.abort.signal, s.kdocsIdentity); }
-      catch (err) {
-        if (err.code === 'AUTH_REQUIRED') { s.abort.abort(); for (const [key, value] of sessions) if (value === s) sessions.delete(key); }
-        throw err;
-      } finally { s.pending--; }
-    }
-    const pagination = s.provider.list.pagination && cursor ? JSON.parse(cursor) : {};
-    const vars = { parentId: s.provider.root.omitDefaultId && node.id === s.provider.root.defaultId ? '' : node.id, offset: pagination.offset ?? '', filter: pagination.filter || '', nodeId: node.id, nodeType: node.type, cursor, scopeId: node.scopeId || s.scopeId || '', documentId: node.documentId || node.id, documentType: node.documentType || node.type };
-    const requestPath = op.path.replace(/\$(nodeId|nodeType|scopeId|documentId|documentType)\b/g, (_m, key) => { if (!remoteID(vars[key])) throw fail('BAD_RESPONSE'); return encodeURIComponent(vars[key]); });
-    const url = new URL(requestPath, s.provider.apiOrigin);
-    for (const [k, v] of Object.entries(substitute(op.query || {}, vars))) if (v !== '') url.searchParams.set(k, String(v));
-    const controller = new AbortController();
-    const abort = () => controller.abort();
-    s.abort.signal.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(abort, 15000);
     s.pending++;
-    try {
-      const token = s.credential ? await s.credential.token(s.abort.signal) : s.token;
-      const headers = { 'Content-Type': 'application/json' };
-      if (s.provider.authentication?.type === 'query') url.searchParams.set(s.provider.authentication.parameter, token);
-      else headers.Authorization = 'Bearer ' + token;
-      const response = await fetcher(url.toString(), { method: op.method, redirect: 'error', signal: controller.signal,
-        headers,
-        ...(op.body ? { body: JSON.stringify(substitute(op.body, vars)) } : {}) });
-      if (response.status === 401) throw fail('AUTH_REQUIRED');
-      if (response.status === 403) throw fail('FORBIDDEN');
-      if (response.status === 404) throw fail('NOT_FOUND');
-      if (response.status === 429) throw fail('RATE_LIMITED');
-      if (!response.ok) throw fail('NETWORK');
-      // 流式限制响应体，避免先分配一个无上限的大 JSON。
-      const reader = response.body.getReader();
-      let size = 0;
-      const chunks = [];
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.length;
-        if (size > 2 * 1024 * 1024) { await reader.cancel(); throw fail('RESPONSE_TOO_LARGE'); }
-        chunks.push(Buffer.from(value));
-      }
-      let body;
-      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw fail('BAD_RESPONSE'); }
-      if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail('BAD_RESPONSE');
-      if ((s.provider.authCodes || []).includes(get(body, s.provider.success.field))) throw fail('AUTH_REQUIRED');
-      const mappedError = s.provider.errorCodes?.[get(body, s.provider.success.field)];
-      if (mappedError) throw fail(mappedError);
-      if (get(body, s.provider.success.field) !== s.provider.success.value) throw fail('PROVIDER_ERROR');
-      if (s.abort.signal.aborted) throw fail('SUPERSEDED');
-      return body;
-    } catch (err) {
-      if (err.code === 'AUTH_REQUIRED') {
-        for (const [mountId, current] of sessions) if (current === s) { s.abort.abort(); sessions.delete(mountId); }
-      }
-      if (err.code && /^[A-Z_]+$/.test(err.code)) throw err;
-      throw fail(s.abort.signal.aborted ? 'SUPERSEDED' : controller.signal.aborted ? 'TIMEOUT' : 'NETWORK');
-    } finally { clearTimeout(timer); s.abort.signal.removeEventListener('abort', abort); s.pending--; }
+    try { return await kdocs.invoke(op.operation, node, cursor, s.abort.signal, s.kdocsIdentity); }
+    catch (err) {
+      if (err.code === 'AUTH_REQUIRED') { s.abort.abort(); for (const [key, value] of sessions) if (value === s) sessions.delete(key); }
+      throw err;
+    } finally { s.pending--; }
   }
   async function page(s, nodeId, cursor = '', refresh = false) {
     const node = nodeFor(s, nodeId);
@@ -199,15 +135,9 @@ function createDirectoryPlugins({ store, fetch: fetcher = globalThis.fetch, mani
     const raw = get(body, s.provider.list.entries);
     if (!Array.isArray(raw) || raw.length > 200) throw fail('BAD_RESPONSE');
     const entries = raw.map((entry) => normalize(entry, s.provider, s.provider.list.fields));
-    let nextCursor = '';
-    if (s.provider.list.pagination) {
-      const spec = s.provider.list.pagination, offset = get(body, spec.offset), filter = get(body, spec.filter);
-      if (!Number.isSafeInteger(offset) || offset < -1 || (offset !== -1 && !['folder', 'file'].includes(filter))) throw fail('BAD_RESPONSE');
-      if (offset !== -1) nextCursor = JSON.stringify({ offset, filter });
-    } else {
-      nextCursor = get(body, s.provider.list.hasMore) ? text(get(body, s.provider.list.cursor), 2048) : '';
-      if (get(body, s.provider.list.hasMore) && !nextCursor) throw fail('BAD_RESPONSE');
-    }
+    const more = get(body, s.provider.list.hasMore);
+    const nextCursor = more ? text(get(body, s.provider.list.cursor), 2048) : '';
+    if (more && !nextCursor) throw fail('BAD_RESPONSE');
     if (nextCursor && nextCursor === cursor) throw fail('BAD_RESPONSE');
     if (s.nodes.size + entries.length > 10000) throw fail('LIMIT');
     entries.forEach((entry) => s.nodes.set(entry.id, entry));
@@ -217,7 +147,7 @@ function createDirectoryPlugins({ store, fetch: fetcher = globalThis.fetch, mani
     s.cache.set(cacheKey, { until: cacheNow() + DIRECTORY_CACHE_MS, value });
     return value;
   }
-  async function connect(input, credentialOverride = null, expectedGeneration = generation) {
+  async function connect(input, expectedGeneration = generation) {
     const seq = generation;
     if (expectedGeneration !== seq) throw fail('SUPERSEDED');
     if (!project) throw fail('NO_WORKSPACE');
@@ -226,36 +156,42 @@ function createDirectoryPlugins({ store, fetch: fetcher = globalThis.fetch, mani
     const previous = input.id && saved.find((m) => m.id === input.id);
     if (input.id && !previous) throw fail('NOT_FOUND');
     const provider = registry.get(previous ? previous.providerId : input.providerId);
-    if (!provider || (provider.transport !== 'kdocs-skill' && !input.authId && !credentialOverride && (!text(input.token, 4096) || /\s/.test(input.token))) || (input.authId && (provider.apiOrigin !== 'https://open.feishu.cn' || !provider.id.startsWith('feishu-')))) throw fail('BAD_REQUEST');
-    if (provider.transport === 'kdocs-skill' && (input.token || input.authId)) throw fail('BAD_REQUEST');
+    if (!provider || input.token || input.authId) throw fail('BAD_REQUEST');
     const config = previous || { id: randomUUID(), providerId: input.providerId,
-      ...rootConfig(provider, input.rootId), name: text(input.name) || provider.name };
+      ...rootConfig(provider, input.rootId), name: text(input.name) || '云文档',
+      ...(text(input.scopeId) ? { scopeId: text(input.scopeId) } : {}) };
     if (!previous && saved.length >= 32) throw fail('LIMIT');
-    let root = { id: config.rootId, name: config.name, type: config.rootType || provider.root.defaultType, kind: provider.root.kind };
-    const credential = credentialOverride || (input.authId ? auth.take(input.authId) : null);
-    const s = { provider, credential, attemptId: text(input.attemptId, 128), token: input.token, nodes: new Map([[root.id, root]]), cache: new Map(), pageVersions: new Map(), cursors: new Map(), abort: new AbortController(), pending: 0 };
+    let root = { id: config.rootId, name: config.name, type: config.rootType || provider.root.defaultType, kind: provider.root.kind, scopeId: config.scopeId || '', linkId: config.linkId || '' };
+    const s = { provider, attemptId: text(input.attemptId, 128), nodes: new Map([[root.id, root]]), cache: new Map(), pageVersions: new Map(), cursors: new Map(), abort: new AbortController(), pending: 0 };
     // 先验证凭据和根目录，成功才保存挂载；失败不覆盖已有连接。
     connecting.add(s);
     try {
-      if (provider.transport === 'kdocs-skill') {
-        await kdocs.ensure(s.abort.signal);
-        s.kdocsIdentity = await kdocs.identity(s.abort.signal);
-        if (root.id !== provider.root.defaultId) {
-          const body = await request(s, provider.details, root);
-          const resolved = normalize(get(body, provider.details.entries)?.[0], provider, provider.details.fields);
-          if (resolved.id !== root.id || resolved.kind !== 'directory') throw fail('BAD_REQUEST');
-          root = { ...resolved, name: config.name }; s.nodes.set(root.id, root);
-        }
-      }
-      if (provider.initialize) {
-        const body = await request(s, provider.initialize, root);
-        const resolved = normalize(get(body, provider.initialize.node), provider, provider.initialize.fields);
-        if (resolved.id !== root.id) throw fail('BAD_RESPONSE');
-        root = { ...resolved, name: config.name, kind: provider.root.kind };
-        s.nodes.set(root.id, root); s.scopeId = root.scopeId;
-
+      await kdocs.ensure(s.abort.signal);
+      s.kdocsIdentity = await kdocs.identity(s.abort.signal);
+      if (root.id === '0') {
+        // 团队文档库根：没有文件夹实体，用盘 ID 直接列根目录。
+        try {
+          const body = await kdocs.invoke('library', root, '', s.abort.signal, s.kdocsIdentity);
+          const name = text(get(body, 'data.drive.name'));
+          if (name && (!config.name || config.name === '云文档')) { config.name = name; root.name = name; }
+        } catch { /* 名称只是展示，失败不阻止挂载 */ }
+        s.nodes.set(root.id, root);
+      } else if (root.id !== provider.root.defaultId) {
+        const body = await request(s, provider.details, root);
+        const resolved = normalize(get(body, provider.details.entries)?.[0], provider, provider.details.fields);
+        if (resolved.kind !== 'directory') throw fail('KDOCS_FOLDER_ONLY');
+        if (!resolved.scopeId) resolved.scopeId = root.scopeId;
+        // 链接里的数字 ID 与接口真实 ID 可能不同，采用解析后的实体。
+        s.nodes.delete(root.id);
+        root = { ...resolved, name: (!config.name || config.name === '云文档') ? resolved.name : config.name };
+        if (!config.name || config.name === '云文档') config.name = resolved.name;
+        config.rootId = root.id;
+        if (root.scopeId) config.scopeId = root.scopeId;
+        s.nodes.set(root.id, root);
       }
       await page(s, root.id);
+      // 用户没填名称且服务端也没给出目录名时，退回插件显示名。
+      if (!previous && config.name === '云文档') config.name = provider.name;
       return await mutate(async () => {
         if (seq !== generation) throw fail('SUPERSEDED');
         if (previous && !saved.some((m) => m.id === previous.id)) throw fail('NOT_FOUND');
@@ -271,27 +207,12 @@ function createDirectoryPlugins({ store, fetch: fetcher = globalThis.fetch, mani
     } catch (err) { s.abort.abort(); throw err; }
     finally { connecting.delete(s); }
   }
-  async function documentDetails(s, node) {
-    const body = await request(s, s.provider.details, node);
-    const entries = get(body, s.provider.details.entries);
-    if (!Array.isArray(entries) || !entries.length) throw fail('FORBIDDEN');
-    const detail = normalize(entries[0], s.provider, s.provider.details.fields);
-    if (detail.id !== (node.documentId || node.id) || detail.type !== (node.documentType || node.type)) throw fail('BAD_RESPONSE');
-    return { ...node, name: detail.name, modifiedAt: detail.modifiedAt, url: detail.url };
-  }
   async function details(mountId, nodeId) {
     const s = session(mountId), node = nodeFor(s, nodeId);
-    if (s.provider.transport === 'kdocs-skill' && node.id !== s.provider.root.defaultId) {
-      const body = await request(s, s.provider.details, node);
-      const detail = normalize(get(body, s.provider.details.entries)?.[0], s.provider, s.provider.details.fields);
-      if (detail.id !== node.id || detail.kind !== node.kind) throw fail('BAD_RESPONSE');
-      return detail;
-    }
-    if (node.kind !== 'directory') return s.provider.details ? documentDetails(s, node) : { ...node };
-    if (!s.provider.initialize) return { ...node };
-    const body = await request(s, s.provider.initialize, node);
-    const detail = normalize(get(body, s.provider.initialize.node), s.provider, s.provider.initialize.fields);
-    if (detail.id !== node.id) throw fail('BAD_RESPONSE');
+    if (node.id === s.provider.root.defaultId || node.id === '0') return { ...node };
+    const body = await request(s, s.provider.details, node);
+    const detail = normalize(get(body, s.provider.details.entries)?.[0], s.provider, s.provider.details.fields);
+    if (detail.id !== node.id || detail.kind !== node.kind) throw fail('BAD_RESPONSE');
     return detail;
   }
   async function remove(mountId) {
@@ -324,24 +245,28 @@ function createDirectoryPlugins({ store, fetch: fetcher = globalThis.fetch, mani
       await mounts();
       if (seq !== generation || s.abort.signal.aborted) throw fail('SUPERSEDED');
       const previous = saved.find((m) => m.providerId === s.provider.id && m.rootId === node.id);
-      return connect({ id: previous?.id, providerId: s.provider.id, rootId: node.id, name: node.name, token: s.token }, s.credential, seq);
+      return connect({ id: previous?.id, providerId: s.provider.id, rootId: node.id, scopeId: node.scopeId || '', name: node.name }, seq);
     },
-    authStart: (input) => { if (!project) throw fail('NO_WORKSPACE'); return auth.start(input); },
-    authPoll: (input) => auth.poll(input.authId),
-    cancel: (attemptId) => { auth.cancel(attemptId); kdocs.cancel(attemptId); for (const s of connecting) if (s.attemptId === attemptId) s.abort.abort(); return true; },
-    providers: () => [...registry.values()].map(({ id, name, version, root, inputHint, transport }) => ({ id, name, version, rootKind: root.kind, defaultRootId: root.defaultId || '', browserAuth: id.startsWith('feishu-'), kdocsAuth: transport === 'kdocs-skill', inputHint, apiVersion: 1 })),
+    cancel: (attemptId) => { kdocs.cancel(attemptId); for (const s of connecting) if (s.attemptId === attemptId) s.abort.abort(); return true; },
+    providers: () => [...registry.values()].map(({ id, name, version, root, inputHint }) => ({ id, name, version, rootKind: root.kind, defaultRootId: root.defaultId || '', kdocsAuth: true, inputHint, apiVersion: 1 })),
     list: (mountId, nodeId, cursor, refresh) => page(session(mountId), nodeId, cursor, refresh),
     open: async (mountId, nodeId) => {
       const s = session(mountId), node = nodeFor(s, nodeId);
       if (node.kind !== 'document' && !node.documentId) throw fail('BAD_REQUEST');
-      if (s.provider.documentLink) {
-        const body = await request(s, s.provider.documentLink, node);
-        const url = get(body, s.provider.documentLink.url);
-        if (!url) throw fail('LINK_UNAVAILABLE');
-        return { name: text(get(body, s.provider.documentLink.name)) || node.name, url: safeDocumentUrl(url, s.provider) };
+      const op = s.provider.documentLink;
+      if (!op) throw fail('LINK_UNAVAILABLE');
+      const body = await request(s, op, node);
+      const url = get(body, op.url);
+      if (!url) throw fail('LINK_UNAVAILABLE');
+      const result = { name: text(get(body, op.name)) || node.name, url: safeDocumentUrl(url, s.provider) };
+      // 快捷方式优先用实际文档的 link_id；解析失败时才回退到快捷方式自身。
+      if (node.type === 'shortcut') {
+        const linkId = text(get(body, 'data.link_id')) || node.linkId;
+        if (linkId) {
+          try { result.wikiUrl = safeDocumentUrl(`https://www.kdocs.cn/wiki/l/0l${linkId}`, s.provider); } catch {}
+        }
       }
-      const detail = await documentDetails(s, node);
-      return { name: detail.name, url: safeDocumentUrl(detail.url, s.provider) };
+      return result;
     }
   };
 }
@@ -354,8 +279,6 @@ async function invokeDirectoryPlugin(service, method, args = {}) {
     else if (method === 'kdocsAuthStart') value = await service.kdocsAuthStart(args);
     else if (method === 'kdocsAuthPoll') value = await service.kdocsAuthPoll(args);
     else if (method === 'kdocsLogout') value = await service.kdocsLogout();
-    else if (method === 'authStart') value = await service.authStart(args);
-    else if (method === 'authPoll') value = await service.authPoll(args);
     else if (method === 'connect') value = await service.connect(args);
     else if (method === 'cancel') value = service.cancel(args.attemptId);
     else if (method === 'list') value = await service.list(args.mountId, args.nodeId, args.cursor || '', args.refresh === true);
@@ -367,4 +290,4 @@ async function invokeDirectoryPlugin(service, method, args = {}) {
     return { value };
   } catch (err) { return { error: /^[A-Z_]+$/.test(err.code || '') ? err.code : 'BAD_REQUEST' }; }
 }
-module.exports = { createDirectoryPlugins, invokeDirectoryPlugin, providers, safeDocumentUrl, substitute };
+module.exports = { createDirectoryPlugins, invokeDirectoryPlugin, providers, safeDocumentUrl };

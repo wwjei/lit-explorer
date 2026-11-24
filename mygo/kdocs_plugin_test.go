@@ -31,6 +31,11 @@ func fixtureKdocsSeal(raw []byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// 官方工具端点以 SSE 回报：业务结果在 event:result 帧，event:finish 帧只表示结束。
+func kdocsSSE(payload []byte) []byte {
+	return []byte("event:result\ndata:" + string(payload) + "\n\nevent:finish\ndata:{\"code\":0,\"msg\":\"success\",\"type\":\"finish\"}\n\n")
+}
 func TestKdocsNativeDirectory(t *testing.T) {
 	isolateState(t)
 	fixture := kdocsFixture(t)
@@ -49,39 +54,39 @@ func TestKdocsNativeDirectory(t *testing.T) {
 			Args map[string]any `json:"args"`
 		}
 		_ = json.NewDecoder(req.Body).Decode(&body)
-		response := fixture[mode]
 		if req.URL.Host == "api.wps.cn" {
-			response = fixture["authorized"]
-		} else {
-			if req.URL.Host != "mcp-center.wps.cn" || req.URL.Path != "/skill_hub/api/v1/tool" || req.Header.Get("Authorization") != "Bearer skill-fixture-secret" {
-				t.Fatal("unexpected request or credential boundary")
-			}
-			tools = append(tools, body.Tool)
-			if response == nil {
-				switch body.Tool {
-				case "get_file_link":
-					response = fixture["link"]
-				case "get_file_info":
-					response = fixture["fileDetails"]
-					if body.Args["file_id"] == "folder_A" {
-						response = fixture["folderDetails"]
-					}
-				case "list_files":
-					if body.Args["drive_id"] != "drive_A" {
-						t.Fatal("lost drive identity")
-					}
-					response = fixture["nestedPage"]
-				case "list_my_files":
-					response = fixture["firstPage"]
-					if body.Args["page_token"] != nil {
-						response = fixture["lastPage"]
-					}
-				default:
-					t.Fatal("unexpected tool", body.Tool)
+			// 授权交换端点返回普通 JSON。
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(fixture["authorized"])))}, nil
+		}
+		if req.URL.Host != "mcp-center.wps.cn" || req.URL.Path != "/skill_hub/api/v1/tool" || req.Header.Get("Authorization") != "Bearer skill-fixture-secret" {
+			t.Fatal("unexpected request or credential boundary")
+		}
+		tools = append(tools, body.Tool)
+		response := fixture[mode]
+		if response == nil {
+			switch body.Tool {
+			case "get_file_link":
+				response = fixture["link"]
+			case "get_file_info":
+				response = fixture["fileDetails"]
+				if body.Args["file_id"] == "folder_A" {
+					response = fixture["folderDetails"]
 				}
+			case "list_files":
+				if body.Args["drive_id"] != "drive_A" {
+					t.Fatal("lost drive identity")
+				}
+				response = fixture["nestedPage"]
+			case "list_my_files":
+				response = fixture["firstPage"]
+				if body.Args["page_token"] != nil {
+					response = fixture["lastPage"]
+				}
+			default:
+				t.Fatal("unexpected tool", body.Tool)
 			}
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(response)))}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(kdocsSSE(response))))}, nil
 	})
 	app := &App{directoryPlugins: service}
 	started := app.DirectoryCall("kdocsAuthStart", map[string]any{"attemptId": "native"})
@@ -161,6 +166,36 @@ func TestKdocsNativeDirectory(t *testing.T) {
 	}
 	if _, err = os.Stat(service.kdocs.file); !os.IsNotExist(err) {
 		t.Fatal("expired credentials not removed")
+	}
+}
+func TestKdocsNativeSSEFrames(t *testing.T) {
+	reply := func(body string) *http.Client {
+		return &http.Client{Transport: directoryRoundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+	}
+	clock := time.Unix(100, 0)
+	ready := func(client *http.Client) *kdocsPlugin {
+		plugin := newKdocsPlugin("", client)
+		plugin.now = func() time.Time { return clock }
+		plugin.credential = &kdocsCredential{Token: "skill-fixture-secret", ExpiresAt: clock.Add(time.Hour).UnixMilli()}
+		plugin.loaded = true
+		return plugin
+	}
+	// 官方工具端点以 SSE 回报：业务结果在 event:result 帧，event:finish 帧只表示结束。
+	listed, err := ready(reply("event:result\ndata:{\"code\":0,\"data\":{\"items\":[{\"id\":\"file_A\",\"name\":\"接口说明\",\"type\":\"file\"}]}}\n\nevent:finish\ndata:{\"code\":0,\"msg\":\"success\",\"type\":\"finish\"}\n\n")).invoke(context.Background(), "list", directoryNode{ID: "@my-documents"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, ok := listed["data"].(map[string]any)["items"].([]any)
+	if !ok || len(items) != 1 {
+		t.Fatal("SSE result frame not parsed", listed)
+	}
+	if _, err = ready(reply("event:finish\ndata:{\"code\":0,\"msg\":\"success\",\"type\":\"finish\"}\n\n")).invoke(context.Background(), "list", directoryNode{ID: "@my-documents"}, "", ""); err == nil || err.Error() != "BAD_RESPONSE" {
+		t.Fatal("finish frame without result", err)
+	}
+	if _, err = ready(reply("event:result\ndata:{\"code\":400006,\"msg\":\"token expired\"}\n\nevent:finish\ndata:{\"code\":0,\"msg\":\"success\",\"type\":\"finish\"}\n\n")).invoke(context.Background(), "list", directoryNode{ID: "@my-documents"}, "", ""); err == nil || err.Error() != "AUTH_REQUIRED" {
+		t.Fatal("SSE error frame not normalized", err)
 	}
 }
 func TestKdocsNativeAuthBoundaries(t *testing.T) {

@@ -75,7 +75,8 @@
       async function pollOpenDirs() {
         if (!state.path.length) return;
         const epoch = workspace();
-        const open = new Set(state.path.map((f) => f.path));
+        // 云目录的 path 是虚拟标识，不能拿去做本地 stat。
+        const open = new Set(state.path.filter((f) => !f.cloud).map((f) => f.path));
         // 已经不在栏里的目录不再占着基线
         for (const key of directoryLoads.keys()) if (!open.has(key)) directoryLoads.delete(key);
         for (const key of Array.from(dirKnown.keys())) {

@@ -42,6 +42,7 @@
 
   const state = {
     root: null,
+    cloud: null,     // 正在浏览的云目录 { mountId, name }；null 表示本地项目
     referenceDirs: [],
     rootName: '',
     path: [],        // 每级目录节点，path[0] 是工作区根
@@ -72,6 +73,8 @@
 
   let renderedColKeys = [];
   let welcomeVisible = false;
+  /** 云文档在线链接缓存：键是挂载 + 节点，刷新目录或切换云目录时清空 */
+  const cloudLinks = new Map();
 
   /* 工作区变更监测：已展开目录的 mtime 基线，以及「列表已经过期」的目录 */
   const dirKnown = new Map();
@@ -140,6 +143,9 @@
 
   async function browseRoot(root, transaction = beginNavigation()) {
     if (!navigationCurrent(transaction)) return;
+    state.cloud = null;
+    cloudLinks.clear();
+    paintLocation();
     state.path = [{ path: root, name: PV.paths.baseName(root), isDir: true, kind: 'folder' }];
     state.cols = [];
     state.sel = null;
@@ -213,6 +219,14 @@
   }
 
   function toggleFavorite(target) {
+    if (target && target.cloud) {
+      PV.cloud.togglePin(target).then((on) => {
+        toast((on ? '已加入快速访问：' : '已从快速访问移除：') + (target.name || ''));
+        const root = state.path[0];
+        if (!on && state.cloud && root && root.cloud && root.cloud.mountId === target.cloud.mountId && root.cloud.nodeId === target.cloud.nodeId) browseRoot(state.root);
+      }).catch((err) => toast(err.message));
+      return;
+    }
     if (!target || !target.path) return;
     if (state.referenceDirs.some((p) => PV.paths.same(p, target.path))) {
       const workspace = workspaceEpoch;
@@ -248,13 +262,39 @@
     const base = rootForPath(fav.path);
     const parts = base ? PV.paths.partsUnder(base, fav.path) : null;
     if (!parts) { toast('快速访问项不在当前工作区内'); return; }
-    if (!parts.length) { await browseRoot(base, transaction); return; }
 
     // 目标位于隐藏目录里时先恢复显示，否则导航后列中不会出现对应行
     if (state.hideDot && parts.some((p) => p.charAt(0) === '.')) {
       state.hideDot = false;
       pv.setState({ hideDot: false });
     }
+
+    // 目录收藏作为右侧第一栏打开：左栏始终保留项目根目录，右栏直接是它的子项。
+    if (fav.isDir) {
+      if (PV.paths.same(fav.path, state.root)) { await browseRoot(state.root, transaction); return; }
+      state.cloud = null;
+      cloudLinks.clear();
+      state.path = [
+        { name: state.rootName || PV.paths.baseName(state.root), path: state.root, isDir: true, kind: 'folder' },
+        { name: fav.name || PV.paths.baseName(fav.path), path: fav.path, isDir: true, kind: 'folder' }
+      ];
+      state.cols = [];
+      state.sel = null;
+      state.mode = 'preview';
+      paintLocation();
+      render();
+      await Promise.all([loadColumn(0), loadColumn(1)]);
+      if (!navigationCurrent(transaction)) return;
+      const col = state.cols[1];
+      if (!col || col.state !== 'ready') {
+        toast('无法打开快速访问项：' + ((col && col.error && col.error.message) || fav.name || ''));
+        return;
+      }
+      scheduleSaveNav();
+      return;
+    }
+
+    if (!parts.length) { await browseRoot(base, transaction); return; }
 
     const rootNode = { name: PV.paths.baseName(base), path: base, isDir: true, kind: 'folder' };
     state.path = [rootNode];
@@ -379,7 +419,7 @@
     el.innerHTML = '<button type="button" role="menuitem" data-web-add>'
       + icon('globe', '', 16) + '网页链接</button>'
       + '<button type="button" role="menuitem" data-cloud-add>'
-      + icon('folder', '', 16) + '云文档</button>';
+      + icon('cloud', '', 16) + '金山云文档</button>';
     document.body.appendChild(el);
     placeWebForm(el, anchor);
     anchor.setAttribute('aria-expanded', 'true');
@@ -580,7 +620,7 @@
       : '';
     const rows = state.favs.length || PV.cloud.rows()
       ? state.favs.map((f) => favRowHtml(f, selKey)).join('') + PV.cloud.rows()
-      : '<div class="col-note">右键或行尾闪电图标加入快速访问；+ 添加外部目录，网络图标添加链接或云文档</div>';
+      : '<div class="col-note">右键或行尾闪电图标加入快速访问；+ 添加外部目录，网络图标添加网页链接或金山云文档</div>';
     const add = (state.path[0] && !PV.paths.same(state.path[0].path, state.root)
       ? '<button class="col-toggle" data-project-root title="返回项目目录" aria-label="返回项目目录">' + icon('arrowLeft', '', 14) + '</button>' : '')
       + '<span class="fav-add-actions"><button class="col-toggle" data-reference-add title="添加外部目录" aria-label="添加外部目录">' + icon('plus', '', 14) + '</button>'
@@ -674,16 +714,33 @@
     return false;
   }
 
-  async function loadColumn(ci) {
+  async function loadColumn(ci, refresh = false) {
     const folder = state.path[ci];
     if (!folder) return;
     const current = state.cols[ci];
-    if (current && current.dir === folder.path && current.entries && !current.stale) return;
+    if (current && current.dir === folder.path && current.entries && !current.stale && !refresh) return;
 
     const workspace = workspaceEpoch, version = ++columnRequest;
-    const request = { dir: folder.path, state: 'loading', version, entries: null, error: null };
+    const request = { dir: folder.path, state: 'loading', version, entries: null, error: null, cloud: !!folder.cloud };
     state.cols[ci] = request;
     render();
+
+    if (folder.cloud) {
+      try {
+        const result = await PV.cloud.listChildren(folder.cloud.mountId, folder.cloud.nodeId, refresh);
+        if (workspace !== workspaceEpoch || state.cols[ci] !== request) return;
+        state.cols[ci] = {
+          dir: folder.path, state: 'ready', version, entries: result.entries, error: null, cloud: true,
+          cursor: result.nextCursor || '', loadingMore: false
+        };
+      } catch (err) {
+        if (workspace !== workspaceEpoch || state.cols[ci] !== request) return;
+        state.cols[ci] = { dir: folder.path, state: 'error', version, entries: null, error: { error: err.code, message: err.message }, cloud: true };
+      }
+      render();
+      paintRescan();
+      return;
+    }
 
     let res;
     try { res = await pv.list(folder.path, version); }
@@ -700,16 +757,79 @@
     render();
   }
 
+  /** 云目录只先读第一页；滚动到底或点“加载更多”时再取下一页。 */
+  function cloudMoreNote(ci) {
+    const col = state.cols[ci];
+    if (!col || !col.cloud || col.state !== 'ready' || (!col.cursor && !col.loadingMore)) return null;
+    const note = document.createElement('div');
+    note.className = 'col-note cloud-more';
+    if (col.loadingMore) note.textContent = '正在加载更多…';
+    else note.innerHTML = '<button class="btn-quiet" data-cloud-more>加载更多</button>';
+    return note;
+  }
+
+  /** 追加分页后按现有排序重建这一栏，保留滚动位置。 */
+  function rebuildCloudColumn(ci) {
+    const colEl = colsEl.children[ci];
+    const list = colEl && colEl.querySelector('.col-list');
+    if (!list) return;
+    const top = list.scrollTop;
+    const items = itemsOf(ci);
+    list.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < items.length; i++) frag.appendChild(rowEl(items[i], ci, i));
+    const more = cloudMoreNote(ci);
+    if (more) frag.appendChild(more);
+    list.appendChild(frag);
+    list.scrollTop = top;
+    updateRowStates();
+  }
+
+  async function loadMoreCloud(ci) {
+    const col = state.cols[ci];
+    const folder = state.path[ci];
+    if (!col || col.state !== 'ready' || !col.cloud || !folder || !folder.cloud || !col.cursor || col.loadingMore) return;
+    const workspace = workspaceEpoch;
+    col.loadingMore = true;
+    rebuildCloudColumn(ci);
+    try {
+      const result = await PV.cloud.listChildren(folder.cloud.mountId, folder.cloud.nodeId, false, col.cursor);
+      if (workspace !== workspaceEpoch || state.cols[ci] !== col) return;
+      const seen = new Set((col.entries || []).map((entry) => entry.path));
+      col.entries = (col.entries || []).concat(result.entries.filter((entry) => !seen.has(entry.path)));
+      col.cursor = result.nextCursor || '';
+      col.loadingMore = false;
+      col._items = null;
+      rebuildCloudColumn(ci);
+    } catch (err) {
+      if (workspace !== workspaceEpoch || state.cols[ci] !== col) return;
+      col.loadingMore = false;
+      col.cursor = '';
+      rebuildCloudColumn(ci);
+      toast(err.message);
+    }
+  }
+
   /** 重新扫描：清掉缓存后按当前路径重载 */
   let refreshing = false;
   async function rescan() {
     if (!state.root || refreshing) return;
+    const btn = $('#btn-refresh');
+    if (state.cloud) {
+      refreshing = true;
+      btn.disabled = true;
+      cloudLinks.clear();
+      try {
+        await loadColumn(state.path.length - 1, true);
+        toast('已刷新云目录');
+      } finally { refreshing = false; btn.disabled = false; }
+      return;
+    }
     refreshing = true;
     const transaction = navigationTicket();
-    const btn = $('#btn-refresh');
     btn.disabled = true;
     try {
-      await Promise.all([Promise.all(PV.pane.visiblePanes().map(pollPane)), pollOpenDirs(), PV.cloud.refresh()]);
+      await Promise.all([Promise.all(PV.pane.visiblePanes().map(pollPane)), pollOpenDirs()]);
       if (!navigationCurrent(transaction)) return;
       const jobs = state.path.map((folder, i) => {
         if (!dirtyDirs.has(folder.path)) return Promise.resolve();
@@ -739,6 +859,47 @@
   }
 
   /* ============================ 选择与导航 ============================ */
+  /* ============================ 云目录导航 ============================ */
+  /** 云目录占用项目根目录右侧的第一栏；左栏始终保留本地项目根目录。 */
+  async function openCloudMount(mount) {
+    if (!state.root) { toast('请先打开项目'); return; }
+    if (!mount) return;
+    saveNavNow();
+    workspaceEpoch++;
+    const transaction = beginNavigation();
+    state.cloud = { mountId: mount.id, name: mount.name };
+    state.path = [
+      { name: state.rootName || PV.paths.baseName(state.root), path: state.root, isDir: true, kind: 'folder' },
+      {
+        name: mount.name, path: 'cloud://' + mount.id, isDir: true, kind: 'folder',
+        cloud: { mountId: mount.id, nodeId: mount.rootId, scopeId: mount.scopeId || '' }, cloudMountId: mount.id
+      }
+    ];
+    state.cols = [];
+    state.sel = null;
+    state.mode = 'preview';
+    PV.pane.clearPins();
+    PV.find.close();
+    PV.pane.resetTemp();
+    cloudLinks.clear();
+    paintRescan();
+    paintLocation();
+    render();
+    await Promise.all([loadColumn(0), loadColumn(1)]);
+    if (navigationCurrent(transaction)) toast('云目录：' + mount.name);
+  }
+
+  /** 刷新当前云目录栏（右键刷新与 F5 共用） */
+  function refreshCloudColumn(node) {
+    if (!state.cloud) return Promise.resolve();
+    const ci = node ? state.path.findIndex((folder) => folder.cloud && folder.cloud.nodeId === node.cloud.nodeId) : state.path.length - 1;
+    // 目标文件夹还没展开：服务端缓存已由调用方失效，展开时会重新读取。
+    if (ci < 0) return Promise.resolve();
+    if (!state.path[ci] || !state.path[ci].cloud) return Promise.resolve();
+    state.cols[ci].stale = true;
+    return loadColumn(ci, true);
+  }
+
   async function openRoot(dir) {
     // 先记下当前项目的浏览位置，再换工作区
     saveNavNow();
@@ -747,6 +908,7 @@
     const transaction = beginNavigation();
     workspacePhase = 'loading';
     endPanelDrag();
+    state.cloud = null;
     state.root = dir;
     state.rootName = PV.paths.baseName(dir) || dir;
     state.path = [{ name: state.rootName, path: dir, isDir: true, kind: 'folder' }];
@@ -785,8 +947,16 @@
     const opts = options || {};
     const transaction = opts.transaction || beginNavigation();
     if (!navigationCurrent(transaction)) return;
+    // 云目录打开时左栏仍是本地项目根：点本地条目就退出云浏览，回到普通本地导航。
+    if (state.cloud && !node.cloud) {
+      state.cloud = null;
+      cloudLinks.clear();
+      paintLocation();
+      paintRescan();
+    }
     state.sel = { col: ci, node };
     state.mode = 'preview';
+    if (node.cloud && !node.isDir && node.kind !== WEB_KIND) { await openCloudFile(node, ci, opts, transaction); return; }
     if (node.isDir) {
       state.path = state.path.slice(0, ci + 1).concat([node]);
       state.pendingScroll = opts.scroll !== false;
@@ -810,7 +980,39 @@
     if (navigationCurrent(transaction)) scheduleSaveNav();
   }
 
+  /** 云文件：解析在线链接后交给内嵌网页窗格，行内保留原云目录身份 */
+  async function openCloudFile(node, ci, opts, transaction) {
+    state.path = state.path.slice(0, ci + 1);
+    state.cols.length = ci + 1;
+    state.pendingScroll = false;
+    if (!PV.pane.previewOpen() && opts.revealPreview) setPreviewVisible(true);
+    render();
+    const key = node.cloud.mountId + '\u0001' + node.cloud.nodeId;
+    try {
+      let link = cloudLinks.get(key);
+      if (!link) {
+        link = await PV.cloud.resolve(node.cloud.mountId, node.cloud.nodeId);
+        cloudLinks.set(key, link);
+      }
+      if (!navigationCurrent(transaction) || !state.sel || state.sel.node !== node) return;
+      const web = {
+        name: link.name || node.name, kind: WEB_KIND, url: link.url, path: node.path, isDir: false,
+        cloudMountId: node.cloudMountId, cloudNodeId: node.cloudNodeId, cloud: node.cloud
+      };
+      state.sel = { col: ci, node: web };
+      render();
+    } catch (err) {
+      if (navigationCurrent(transaction)) toast(err.message);
+    }
+  }
+
   function goToPathIndex(i) {
+    // 快捷访问把某一层目录当作起点时，第一段不是项目根；home 仍回项目根。
+    const first = state.path[0];
+    if (i < 0 && (state.cloud || !first || !PV.paths.same(first.path, state.root))) {
+      browseRoot(state.root);
+      return;
+    }
     beginNavigation();
     if (i < 0) {
       state.path = state.path.slice(0, 1);
@@ -818,7 +1020,11 @@
       state.cols.length = 1;
     } else {
       state.path = state.path.slice(0, i + 1);
-      state.sel = i === 0 ? null : { col: i - 1, node: state.path[i] };
+      const target = state.path[i];
+      const parent = i > 0 ? itemsOf(i - 1) : [];
+      // 云根栏或深层收藏项不在上一栏里，点面包屑只恢复层级，不伪造行选中。
+      state.sel = i === 0 || !target || !parent.some((e) => e.path === target.path)
+        ? null : { col: i - 1, node: target };
       state.cols.length = i + 1;
     }
     render();
@@ -839,14 +1045,14 @@
   }
 
   function saveNavNow() {
-    if (!state.root || workspacePhase !== 'ready') return;
+    if (!state.root || workspacePhase !== 'ready' || state.cloud) return;
     clearTimeout(navTimer);
     navTimer = null;
     PV.projects.saveNav(state.root, currentNav());
   }
 
   function scheduleSaveNav() {
-    if (!state.root || workspacePhase !== 'ready') return;
+    if (!state.root || workspacePhase !== 'ready' || state.cloud) return;
     clearTimeout(navTimer);
     navTimer = setTimeout(saveNavNow, 350);
   }
@@ -855,14 +1061,38 @@
   async function restoreNav(nav, transaction) {
     if (!navigationCurrent(transaction)) return;
     const levels = Array.isArray(nav && nav.path) ? nav.path : [];
-    if (levels[0] && state.referenceDirs.some((p) => PV.paths.same(p, levels[0]))) {
-      await browseRoot(levels[0], transaction);
+    let start = 1;
+    // 旧快照把收藏目录当成了根；迁移成「项目根 + 右侧收藏目录」，左栏保持本地根。
+    if (levels[0] && !PV.projects.samePath(levels[0], state.root) && rootForPath(levels[0])) {
+      state.path = [
+        state.path[0] || { name: state.rootName, path: state.root, isDir: true, kind: 'folder' },
+        { name: PV.paths.baseName(levels[0]), path: levels[0], isDir: true, kind: 'folder' }
+      ];
+      state.cols.length = 1;
+      render();
+      await loadColumn(1);
+      if (!navigationCurrent(transaction)) return;
+      const loaded = state.cols[1];
+      if (!loaded || loaded.state !== 'ready') return;
+      start = 2;
     }
-    for (let i = 1; i < levels.length; i++) {
+    for (let i = start; i < levels.length; i++) {
       if (!navigationCurrent(transaction)) return;
       const col = state.cols[i - 1];
-      if (!col || col.state !== 'ready' || !col.entries) break;
-      const node = col.entries.find((e) => e.isDir && PV.projects.samePath(e.path, levels[i]));
+      let node = col && col.state === 'ready' && col.entries
+        ? col.entries.find((e) => e.isDir && PV.projects.samePath(e.path, levels[i]))
+        : null;
+      // 收藏的是深层目录或参考目录：它不在上一栏里，直接作为右侧第一栏读入。
+      if (!node && i === 1 && !PV.projects.samePath(levels[i], state.root) && rootForPath(levels[i])) {
+        node = { name: PV.paths.baseName(levels[i]), path: levels[i], isDir: true, kind: 'folder' };
+        state.path.push(node);
+        render();
+        await loadColumn(1);
+        if (!navigationCurrent(transaction)) return;
+        const loaded = state.cols[1];
+        if (!loaded || loaded.state !== 'ready') break;
+        continue;
+      }
       if (!node) break;
       await selectNode(node, i - 1, { scroll: false, transaction });
     }
@@ -927,6 +1157,14 @@
   }
 
   async function openWithSystem(node) {
+    if (node.cloud) {
+      try {
+        const link = await PV.cloud.resolve(node.cloud.mountId, node.cloud.nodeId);
+        const res = await pv.openExternalUrl(link.url);
+        toast(res && res.ok ? '已在浏览器中打开' : '无法打开这个链接');
+      } catch (err) { toast(err.message); }
+      return;
+    }
     if (node.kind === WEB_KIND) { await openWebExternal(node); return; }
     if (node.isDir) {
       const res = await pv.reveal(node.path);
@@ -942,26 +1180,38 @@
   function setWelcome(on) {
     welcomeVisible = on;
     $('#welcome').hidden = !on;
-    $('#root-name').textContent = on ? 'lit explorer' : state.rootName;
-    $('#root-path').textContent = on ? '' : state.root;
-    $('#root-path').title = on ? '' : state.root;
+    paintLocation();
+  }
+  /** 顶栏显示当前位置：本地项目或正在浏览的云目录 */
+  function paintLocation() {
+    if (welcomeVisible) {
+      $('#root-name').textContent = 'lit explorer';
+      $('#root-path').textContent = '';
+      $('#root-path').title = '';
+      return;
+    }
+    $('#root-name').textContent = state.cloud ? '云文档 · ' + state.cloud.name : state.rootName;
+    $('#root-path').textContent = state.cloud ? state.cloud.name : state.root;
+    $('#root-path').title = state.cloud ? state.cloud.name : state.root;
   }
 
   function renderCrumbs() {
     if (!state.path.length) { crumbsEl.innerHTML = ''; return; }
-    let html = '<button class="crumb" data-crumb="-1" title="工作区根目录">' + icon('home', '', 14) + '</button>';
+    let html = '<button class="crumb" data-crumb="-1" title="' + (state.cloud ? '返回项目目录' : '工作区根目录') + '">' + icon('home', '', 14) + '</button>';
     const last = state.path.length - 1;
-    // 根目录已经由 home 图标代表，不再重复渲染项目名
+    // 左栏项目根不重复显示；云目录打开时它也只是本地底座，面包屑从云根开始。
     state.path.forEach((folder, i) => {
-      if (i === 0) return;
+      if (i === 0 && (state.cloud || PV.paths.same(folder.path, state.root))) return;
+      const label = folder.cloud ? folder.name : folder.path;
       html += '<span class="crumb-sep">' + icon('chevron', '', 13) + '</span>';
       html += '<button class="crumb' + (i === last ? ' is-last' : '') + '" data-crumb="' + i + '" title="'
-        + esc(folder.path) + '">' + esc(folder.name) + '</button>';
+        + esc(label) + '">' + esc(folder.name) + '</button>';
     });
     const sel = state.sel;
     if (sel && !sel.node.isDir && sel.node.kind !== WEB_KIND) {
       html += '<span class="crumb-sep">' + icon('chevron', '', 13) + '</span>';
-      html += '<button class="crumb is-last" data-crumb="' + last + '" title="' + esc(sel.node.path) + '">'
+      const label = sel.node.cloud ? sel.node.name : sel.node.path;
+      html += '<button class="crumb is-last" data-crumb="' + last + '" title="' + esc(label) + '">'
         + esc(sel.node.name) + '</button>';
     }
     crumbsEl.innerHTML = html;
@@ -983,7 +1233,7 @@
     row.classList.toggle('is-trail', !selected && isInPath(node));
     // blocked：链接指向工作区之外，点进去必然被拒，样子上就标成不可用
     row.classList.toggle('is-broken', !!node.broken || !!node.blocked);
-    const fav = isFavorite(node.path);
+    const fav = node.cloud ? PV.cloud.isPinned(node) : isFavorite(node.path);
     const favBtn = row.querySelector('.row-fav');
     if (favBtn) {
       favBtn.classList.toggle('is-on', fav);
@@ -997,13 +1247,13 @@
     row.className = 'row';
     row.dataset.col = ci;
     row.dataset.idx = idx;
-    row.title = node.name + '\n' + node.path
-      + (node.blocked ? '\n（链接指向工作区之外，无法打开）' : '');
+    row.title = node.cloud ? node.name + '\n云文档' : node.name + '\n' + node.path;
+    row.title += node.blocked ? '\n（链接指向工作区之外，无法打开）' : '';
     row.setAttribute('role', 'button');
     row.innerHTML = nodeIcon(node)
       + '<span class="nm">' + esc(node.name) + '</span>'
       + (node.isDir ? '<span class="chev">' + icon('chevron', '', 14) + '</span>' : '')
-      + '<button class="row-fav" tabindex="-1" aria-label="快速访问"></button>';
+      + (node.cloud && !node.isDir ? '' : '<button class="row-fav" tabindex="-1" aria-label="快速访问"></button>');
     applyRowClass(row, node);
     return row;
   }
@@ -1059,15 +1309,17 @@
           + icon('toTop', '', 14) + '</button>'
         : '';
       head.innerHTML = '<b>' + esc(folder.name) + '</b>'
-        + '<button class="col-toggle' + (state.hideDot ? ' is-on' : '') + '" data-toggle-dot title="'
-        + (state.hideDot ? '显示以 . 开头的文件/文件夹' : '隐藏以 . 开头的文件/文件夹') + '" aria-label="切换点文件显示">'
-        + icon(state.hideDot ? 'eyeOff' : 'eye', '', 14) + '</button>'
+        + (folder.cloud
+          ? '<span class="col-badge">云</span>'
+          : '<button class="col-toggle' + (state.hideDot ? ' is-on' : '') + '" data-toggle-dot title="'
+            + (state.hideDot ? '显示以 . 开头的文件/文件夹' : '隐藏以 . 开头的文件/文件夹') + '" aria-label="切换点文件显示">'
+            + icon(state.hideDot ? 'eyeOff' : 'eye', '', 14) + '</button>')
         + swap;
     } else {
-      const total = baseItemsOf(ci).length;
       const countText = String(items.length);
-      head.innerHTML = '<b>' + esc(folder.name) + '</b><span>'
-        + (col && col.state === 'ready' ? countText : '') + '</span>';
+      head.innerHTML = '<b>' + esc(folder.name) + '</b>'
+        + (folder.cloud ? '<span class="col-badge">云</span>' : '')
+        + '<span>' + (col && col.state === 'ready' ? countText : '') + '</span>';
     }
     el.appendChild(head);
 
@@ -1103,9 +1355,12 @@
 
     if (col.state === 'error') {
       const denied = col.error && col.error.error === 'EACCES_ROOT';
+      const code = col.error && col.error.error;
       list.innerHTML = '<div class="col-note is-error">'
-        + (denied ? '无法访问：超出已授权的工作区范围' : '无法访问该目录')
-        + '<br>' + esc((col.error && col.error.message) || '') + '</div>';
+        + (denied ? '无法访问：超出已授权的工作区范围' : code === 'AUTH_REQUIRED' ? '云目录需要重新登录' : '无法访问该目录')
+        + '<br>' + esc((col.error && col.error.message) || '')
+        + (col.cloud && code === 'AUTH_REQUIRED' ? '<br><button class="btn-quiet" data-cloud-reconnect>重新连接</button>' : '')
+        + '</div>';
       return;
     }
 
@@ -1114,7 +1369,7 @@
       return;
     }
 
-    if (items.length > VIRTUAL_MIN) {
+    if (items.length > VIRTUAL_MIN && !col.cloud) {
       list.classList.add('is-virt');
       list.innerHTML = '<div class="vspace"><div class="vwin"></div></div>';
       const vspace = list.firstChild;
@@ -1127,6 +1382,14 @@
     const frag = document.createDocumentFragment();
     for (let i = 0; i < items.length; i++) frag.appendChild(rowEl(items[i], ci, i));
     list.appendChild(frag);
+
+    if (col.cloud) {
+      const more = cloudMoreNote(ci);
+      if (more) list.appendChild(more);
+      list.addEventListener('scroll', () => {
+        if (list.scrollTop + list.clientHeight >= list.scrollHeight - 64) loadMoreCloud(ci);
+      }, { passive: true });
+    }
   }
 
   function updateRowStates() {
@@ -1269,6 +1532,20 @@
       return;
     }
 
+    // 云目录登录失效：面板内直接重新连接
+    if (e.target.closest('[data-cloud-reconnect]') && state.cloud) {
+      PV.cloud.reconnect(state.cloud.mountId);
+      return;
+    }
+
+    // 云目录分页：按钮与滚动到底共用同一条加载路径
+    const more = e.target.closest('[data-cloud-more]');
+    if (more) {
+      const colEl = more.closest('.col');
+      if (colEl) loadMoreCloud(+colEl.dataset.col);
+      return;
+    }
+
     // 快速访问面板标题栏：外部目录与网络内容
     if (e.target.closest('[data-project-root]')) { browseRoot(state.root); return; }
     if (e.target.closest('[data-reference-add]')) {
@@ -1346,6 +1623,7 @@
     if (!row) { pv.openContextMenu({ kind: 'empty' }); return; }
     const node = nodeAt(+row.dataset.col, +row.dataset.idx);
     if (!node) return;
+    if (node.cloud) { PV.cloud.openRowMenu(node, e); return; }
     if (state.sel && state.sel.node.path !== node.path) {
       selectNode(node, +row.dataset.col);
     }
@@ -1652,7 +1930,9 @@
   function paintRescan() {
     const btn = $('#btn-refresh');
     if (!btn) return;
-    btn.classList.toggle('is-changed', dirtyDirs.size > 0 || PV.pane.visiblePanes().some((p) => p.changed));
+    // 云目录不参与本地变更监测；空窗格没有文件，也不该点亮刷新按钮。
+    btn.classList.toggle('is-changed', !state.cloud && (dirtyDirs.size > 0
+      || PV.pane.visiblePanes().some((p) => p.node && p.changed)));
     btn.title = rescanTitle();
   }
 
@@ -1666,8 +1946,10 @@
   PV.cloud.init({
     changed: renderFavorites,
     toast,
-    openWeb: openWebFavorite,
-    clearPreviews: function (mountId) {
+    opened: function (mount) { openCloudMount(mount); },
+    openMount: function (mount) { openCloudMount(mount); },
+    removed: function (mountId) {
+      if (state.cloud && state.cloud.mountId === mountId) browseRoot(state.root);
       if (state.sel && state.sel.node.cloudMountId === mountId) state.sel = null;
       for (const pane of PV.pane.allPanes().slice()) {
         if (!pane.node || pane.node.cloudMountId !== mountId) continue;
@@ -1675,7 +1957,9 @@
         else PV.pane.resetTemp();
       }
       render();
-    }
+    },
+    refreshNode: function (node) { refreshCloudColumn(node); },
+    refreshMount: function (mount) { if (state.cloud && state.cloud.mountId === mount.id) refreshCloudColumn(); }
   });
   PV.body.init({
     toast: toast,

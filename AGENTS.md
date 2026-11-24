@@ -18,7 +18,6 @@ Electron 仅用于开发期界面测试，Node 契约宿主在 `test/host/`，�
 | 文档与注释 | [docs/agents/conventions.md](docs/agents/conventions.md) |
 | 生命周期与取消 | [docs/design/renderer-lifecycles.md](docs/design/renderer-lifecycles.md) |
 | 云目录 | [docs/design/external-directory-plugins.md](docs/design/external-directory-plugins.md) |
-| 飞书授权 | [docs/design/feishu-client-authorization.md](docs/design/feishu-client-authorization.md) |
 | 金山授权 | [docs/design/kdocs-directory-plugin.md](docs/design/kdocs-directory-plugin.md) |
 | 高亮 | [docs/highlighting.md](docs/highlighting.md) |
 | 其他技术设计 / 历史审查 | [docs/design/](docs/design/)、[docs/audits/](docs/audits/) |

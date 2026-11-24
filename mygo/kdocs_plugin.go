@@ -210,8 +210,8 @@ func (c *kdocsPlugin) post(parent context.Context, endpoint string, input any, t
 	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("RESPONSE_TOO_LARGE")
 	}
-	var result map[string]any
-	if json.Unmarshal(data, &result) != nil || result == nil {
+	result, ok := kdocsDecode(data)
+	if !ok {
 		return nil, fmt.Errorf("BAD_RESPONSE")
 	}
 	if parent.Err() != nil {
@@ -219,6 +219,51 @@ func (c *kdocsPlugin) post(parent context.Context, endpoint string, input any, t
 	}
 	return result, nil
 }
+
+// 官方工具端点以 SSE 返回：event:result 帧承载业务结果，event:finish 帧只表示结束。
+// 授权交换端点返回普通 JSON。两种都接受，取第一帧非 finish 的数据。
+func kdocsDecode(raw []byte) (map[string]any, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, false
+	}
+	if trimmed[0] == '{' {
+		var direct map[string]any
+		if json.Unmarshal(trimmed, &direct) == nil && direct != nil {
+			return direct, true
+		}
+	}
+	var event [][]byte
+	flush := func() (map[string]any, bool) {
+		if len(event) == 0 {
+			return nil, false
+		}
+		joined := bytes.Join(event, []byte("\n"))
+		event = nil
+		var value map[string]any
+		if json.Unmarshal(joined, &value) != nil || value == nil {
+			return nil, false
+		}
+		if kind, _ := value["type"].(string); kind == "finish" {
+			return nil, false
+		}
+		return value, true
+	}
+	for _, line := range bytes.Split(trimmed, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			if value, ok := flush(); ok {
+				return value, true
+			}
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("data:")) {
+			event = append(event, bytes.TrimSpace(line[len("data:"):]))
+		}
+	}
+	return flush()
+}
+
 func (c *kdocsPlugin) clearLocked() {
 	c.epoch++
 	for _, a := range c.attempts {
@@ -361,7 +406,9 @@ func (c *kdocsPlugin) logout() (any, error) {
 	}
 	return true, nil
 }
-func (c *kdocsPlugin) invoke(ctx context.Context, operation string, node directoryNode, cursor, expectedIdentity string) (map[string]any, error) {
+
+// call 统一处理凭据、工具请求和错误码；invoke 在一次逻辑操作中可能调用多个工具。
+func (c *kdocsPlugin) call(ctx context.Context, tool string, args map[string]any, expectedIdentity string, limit int64) (map[string]any, error) {
 	if err := c.ensure(ctx); err != nil {
 		return nil, err
 	}
@@ -376,6 +423,64 @@ func (c *kdocsPlugin) invoke(ctx context.Context, operation string, node directo
 	if expectedIdentity != "" && identity != expectedIdentity {
 		return nil, fmt.Errorf("AUTH_REQUIRED")
 	}
+	body, err := c.post(ctx, c.protocol.ToolEndpoint, map[string]any{"tool": tool, "args": args}, token, limit)
+	if err == nil {
+		code := body["code"]
+		switch code {
+		case float64(400006), float64(401), float64(401001):
+			err = fmt.Errorf("AUTH_REQUIRED")
+		case float64(403001):
+			err = fmt.Errorf("KDOCS_PERSONAL_ONLY")
+		case float64(403):
+			err = fmt.Errorf("FORBIDDEN")
+		case float64(404):
+			err = fmt.Errorf("NOT_FOUND")
+		case float64(400100):
+			// 服务端用 400100 回报无效或已不存在的对象标识。
+			err = fmt.Errorf("NOT_FOUND")
+		case float64(429):
+			err = fmt.Errorf("RATE_LIMITED")
+		case float64(0):
+		default:
+			err = fmt.Errorf("PROVIDER_ERROR")
+		}
+	}
+	if err != nil {
+		if err.Error() == "AUTH_REQUIRED" {
+			c.mu.Lock()
+			if c.credential != nil && kdocsIdentity(c.credential.Token) == identity {
+				c.credential = nil
+				_ = c.removeLocked()
+			}
+			c.mu.Unlock()
+		}
+		return nil, err
+	}
+	return body, nil
+}
+
+// shortcutTarget 用分享 ID 读出快捷方式指向的实际文档，再取它的链接。
+// read_file 是官方工具里唯一会解析 shortcut 实体的读取入口；正文不参与展示。
+func (c *kdocsPlugin) shortcutTarget(ctx context.Context, node directoryNode, expectedIdentity string) (map[string]any, error) {
+	read, err := c.call(ctx, "read_file", map[string]any{"link_id": node.LinkID, "enable_upload_medias": false}, expectedIdentity, 16*1024*1024)
+	if err != nil {
+		return nil, err
+	}
+	target := directoryText(directoryGet(read, "data.file_id"), 256)
+	if !directoryRemoteID(target) {
+		return nil, fmt.Errorf("BAD_RESPONSE")
+	}
+	body, err := c.call(ctx, "get_file_link", map[string]any{"file_id": target}, expectedIdentity, 2*1024*1024)
+	if err != nil {
+		return nil, err
+	}
+	if directoryText(directoryGet(body, "data.link_url"), 4096) == "" {
+		return nil, fmt.Errorf("BAD_RESPONSE")
+	}
+	return body, nil
+}
+
+func (c *kdocsPlugin) invoke(ctx context.Context, operation string, node directoryNode, cursor, expectedIdentity string) (map[string]any, error) {
 	tool := ""
 	args := map[string]any{}
 	switch operation {
@@ -395,41 +500,31 @@ func (c *kdocsPlugin) invoke(ctx context.Context, operation string, node directo
 		}
 	case "details":
 		tool = "get_file_info"
-		args["file_id"] = node.ID
+		// 文件夹分享链接用 link_id 解析实体；普通目录项用 file_id。
+		if node.LinkID != "" {
+			args["link_id"] = node.LinkID
+		} else {
+			args["file_id"] = node.ID
+		}
 	case "open":
+		// 快捷方式自身不是文档：先解析到目标文档，失败时才退回快捷方式入口。
+		if node.Type == "shortcut" && node.LinkID != "" {
+			if body, err := c.shortcutTarget(ctx, node, expectedIdentity); err == nil {
+				return body, nil
+			} else if err.Error() == "AUTH_REQUIRED" || err.Error() == "SUPERSEDED" {
+				return nil, err
+			}
+		}
 		tool = "get_file_link"
 		args["file_id"] = node.ID
+	case "library":
+		tool = "get_doclib_meta"
+		args["drive_id"] = node.ScopeID
 	default:
 		return nil, fmt.Errorf("BAD_REQUEST")
 	}
-	body, err := c.post(ctx, c.protocol.ToolEndpoint, map[string]any{"tool": tool, "args": args}, token, 2*1024*1024)
-	if err == nil {
-		code := body["code"]
-		switch code {
-		case float64(400006), float64(401), float64(401001):
-			err = fmt.Errorf("AUTH_REQUIRED")
-		case float64(403001):
-			err = fmt.Errorf("KDOCS_PERSONAL_ONLY")
-		case float64(403):
-			err = fmt.Errorf("FORBIDDEN")
-		case float64(404):
-			err = fmt.Errorf("NOT_FOUND")
-		case float64(429):
-			err = fmt.Errorf("RATE_LIMITED")
-		case float64(0):
-		default:
-			err = fmt.Errorf("PROVIDER_ERROR")
-		}
-	}
+	body, err := c.call(ctx, tool, args, expectedIdentity, 2*1024*1024)
 	if err != nil {
-		if err.Error() == "AUTH_REQUIRED" {
-			c.mu.Lock()
-			if c.credential != nil && kdocsIdentity(c.credential.Token) == identity {
-				c.credential = nil
-				_ = c.removeLocked()
-			}
-			c.mu.Unlock()
-		}
 		return nil, err
 	}
 	payload, ok := body["data"].(map[string]any)

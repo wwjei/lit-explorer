@@ -2,10 +2,9 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -15,279 +14,320 @@ import (
 type directoryRoundTrip func(*http.Request) (*http.Response, error)
 
 func (fn directoryRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
-func TestDirectoryPluginFeishuContract(t *testing.T) {
-	isolateState(t)
-	bytes, err := os.ReadFile("../test/fixtures/feishu-directory.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixtures map[string]json.RawMessage
-	if err := json.Unmarshal(bytes, &fixtures); err != nil {
-		t.Fatal(err)
-	}
-	s := newDirectoryPlugins()
-	s.activate("project-a")
-	calls := 0
-	mode := "normal"
-	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
-		calls++
-		if req.URL.Host != "open.feishu.cn" || req.Header.Get("Authorization") != "Bearer fixture-secret" {
-			t.Fatalf("unexpected request: %s", req.URL)
-		}
-		if mode == "auth" {
-			return &http.Response{StatusCode: 401, Body: io.NopCloser(strings.NewReader("{}"))}, nil
-		}
-		response := fixtures["firstPage"]
-		if strings.HasSuffix(req.URL.Path, "batch_query") {
-			if req.Method != "POST" {
-				t.Fatal("metadata method is not POST")
-			}
-			var body map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatal(err)
-			}
-			if body["with_url"] != true {
-				t.Fatal("metadata did not request URL")
-			}
-			response = fixtures["details"]
-			if mode == "unsafe" {
-				response = json.RawMessage(strings.ReplaceAll(string(response), "tenant.feishu.cn", "feishu.cn.evil.example"))
-			}
-		} else if req.URL.Query().Get("page_token") != "" {
-			response = fixtures["lastPage"]
-		} else if req.URL.Query().Get("folder_token") == "folderA" {
-			response = fixtures["nestedPage"]
-		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(response)))}, nil
-	})
-	result, err := s.connect(map[string]any{"providerId": "feishu-drive", "rootId": "root", "name": "资料", "token": "fixture-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mountID := result.(map[string]any)["id"].(string)
-	data, _ := json.Marshal(loadState())
-	if strings.Contains(string(data), "fixture-secret") {
-		t.Fatal("token persisted")
-	}
-	session, node, err := s.getNode(mountID, "root")
-	if err != nil || node.Kind != "directory" {
-		t.Fatalf("root: %v %v", node, err)
-	}
-	page, err := s.page(session, "root", "", false)
-	if err != nil || len(page.Entries) != 2 || calls != 1 {
-		t.Fatalf("cached page: %v %v calls=%d", page, err, calls)
-	}
-	next, err := s.page(session, "root", page.NextCursor, false)
-	if err != nil || len(next.Entries) != 1 {
-		t.Fatalf("page two: %v %v", next, err)
-	}
-	if _, err := s.page(session, "root", "forged", false); err == nil || err.Error() != "OUTSIDE_MOUNT" {
-		t.Fatalf("forged cursor accepted: %v", err)
-	}
-	if _, _, err := s.getNode(mountID, "outside"); err == nil {
-		t.Fatal("outside node accepted")
-	}
-	if _, err := s.page(session, "folderA", "", false); err != nil {
-		t.Fatal(err)
-	}
-	detail, err := s.details(mountID, "docA")
-	if err != nil || detail.URL != "https://tenant.feishu.cn/docx/docA" {
-		t.Fatalf("detail: %v %v", detail, err)
-	}
-	mode = "unsafe"
-	if _, err := s.details(mountID, "docA"); err == nil || err.Error() != "UNSAFE_URL" {
-		t.Fatalf("unsafe link: %v", err)
-	}
-	mode = "auth"
-	if _, err := s.page(session, "root", "", true); err == nil || err.Error() != "AUTH_REQUIRED" {
-		t.Fatalf("expired token: %v", err)
-	}
-	if s.mounts()[0]["connected"] != false {
-		t.Fatal("expired session retained")
-	}
-	mode = "normal"
-	if _, err := s.connect(map[string]any{"id": mountID, "token": "fixture-secret"}); err != nil {
-		t.Fatal(err)
-	}
-	s.activate("project-b")
-	if len(s.mounts()) != 0 {
-		t.Fatal("mount crossed projects")
-	}
-	if _, _, err := s.getNode(mountID, "root"); err == nil {
-		t.Fatal("session crossed projects")
-	}
-	s.activate("project-a")
-	if s.mounts()[0]["connected"] != false {
-		t.Fatal("credentials restored after activation")
-	}
-	s.remove(mountID)
-	if len(s.mounts()) != 0 {
-		t.Fatal("mount not removed")
-	}
-	patchFromPage(map[string]any{"directoryMounts": map[string]any{"project-a": []any{map[string]any{"id": "forged"}}}})
-	if len(s.mounts()) != 0 {
-		t.Fatal("page forged mount configuration")
-	}
+
+// kdocsAuthorized 跳过浏览器授权，直接注入一份仍然有效的本机凭据。
+func kdocsAuthorized(service *directoryPluginService) {
+	service.kdocs.credential = &kdocsCredential{Token: "skill-fixture-secret", ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
+	service.kdocs.loaded = true
 }
 
-func TestDirectoryPluginDocumentAndWiki(t *testing.T) {
-	isolateState(t)
-	data, err := os.ReadFile("../test/fixtures/feishu-directory.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtures := map[string]json.RawMessage{}
-	json.Unmarshal(data, &fixtures)
-	s := newDirectoryPlugins()
-	s.activate("specific")
-	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
-		var response []byte
-		if strings.HasSuffix(req.URL.Path, "get_node") {
-			response = fixtures["wikiRoot"]
-		} else if strings.Contains(req.URL.Path, "/wiki/") {
-			if req.URL.Path != "/open-apis/wiki/v2/spaces/space123/nodes" || req.URL.Query().Get("parent_node_token") != "wikiRoot" {
-				t.Fatalf("wiki scope: %s", req.URL)
-			}
-			response = fixtures["wikiPage"]
-		} else {
-			var body struct {
-				Docs []struct {
-					Token string `json:"doc_token"`
-					Type  string `json:"doc_type"`
-				} `json:"request_docs"`
-			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || len(body.Docs) != 1 {
-				t.Fatalf("metadata body: %v", err)
-			}
-			doc := body.Docs[0]
-			response, _ = json.Marshal(map[string]any{"code": 0, "data": map[string]any{"metas": []any{map[string]any{"doc_token": doc.Token, "doc_type": doc.Type, "title": "在线文档", "url": "https://tenant.feishu.cn/docx/" + doc.Token}}}})
+func kdocsServers(t *testing.T, service *directoryPluginService, fixture map[string]json.RawMessage, respond func(tool string, args map[string]any) json.RawMessage) *atomic.Int32 {
+	t.Helper()
+	calls := &atomic.Int32{}
+	service.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
+		var body struct {
+			Tool string         `json:"tool"`
+			Args map[string]any `json:"args"`
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(response)))}, nil
-	})
-	for _, providerID := range []string{"feishu-document", "feishu-wiki-document"} {
-		if _, err := s.connect(map[string]any{"providerId": providerID, "rootId": "docA", "token": "fixture-secret"}); err == nil {
-			t.Fatal("single document provider still available")
-		}
-	}
-	wiki, err := s.connect(map[string]any{"providerId": "feishu-wiki", "rootId": "https://tenant.feishu.cn/wiki/wikiRoot", "name": "Wiki目录", "token": "fixture-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mount := wiki.(map[string]any)
-	id := mount["id"].(string)
-	session, _, err := s.getNode(id, "wikiRoot")
-	if err != nil {
-		t.Fatal(err)
-	}
-	page, err := s.page(session, "wikiRoot", "", false)
-	if err != nil || len(page.Entries) != 1 || page.Entries[0].DocumentID != "wikiDocChild" {
-		t.Fatalf("wiki listing: %v %v", page, err)
-	}
-	for _, nodeID := range []string{"wikiRoot", "wikiChild"} {
-		if _, err := s.open(id, nodeID); err != nil {
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
+		if req.URL.Host != "mcp-center.wps.cn" || req.Header.Get("Authorization") != "Bearer skill-fixture-secret" {
+			t.Fatalf("unexpected request or credential boundary: %s", req.URL)
+		}
+		calls.Add(1)
+		response := respond(body.Tool, body.Args)
+		if response == nil {
+			t.Fatalf("unexpected tool %s", body.Tool)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(kdocsSSE(response))))}, nil
+	})
+	return calls
+}
+
+func TestKdocsRootParsing(t *testing.T) {
+	service := newDirectoryPlugins()
+	p, ok := service.providers["kdocs-skill"]
+	if !ok {
+		t.Fatal("kdocs provider missing")
 	}
-	detail, err := s.details(id, "wikiRoot")
-	if err != nil || detail.Name != "知识库入口" {
-		t.Fatalf("wiki details: %v %v", detail, err)
+	cases := []struct {
+		name, input       string
+		fileID, linkID    string
+		scopeID, errorKey string
+	}{
+		{name: "空值回到我的文档", input: "", fileID: p.Root.DefaultID},
+		{name: "直接文件夹 ID", input: "folder_A", fileID: "folder_A"},
+		{name: "团队文档库文件夹", input: "https://365.kdocs.cn/ent/10000001/9000000001/7000000001", fileID: "7000000001", scopeID: "9000000001"},
+		{name: "团队文档库根", input: "https://365.kdocs.cn/ent/10000001/9000000001/", fileID: "0", scopeID: "9000000001"},
+		{name: "分享链接", input: "https://www.kdocs.cn/l/teamShareX", fileID: "teamShareX", linkID: "teamShareX"},
+		{name: "wps 分享域名", input: "https://plus.wps.cn/l/teamShareX", fileID: "teamShareX", linkID: "teamShareX"},
+		{name: "其他链接不支持", input: "https://www.kdocs.cn/p/123456", errorKey: "KDOCS_LINK_UNSUPPORTED"},
+		{name: "仿真域名拒绝", input: "https://kdocs.cn.evil.example/ent/1/2", errorKey: "UNSAFE_URL"},
+		{name: "裸路径拒绝", input: "a/b", errorKey: "BAD_REQUEST"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			ref, err := parseKdocsRoot(p, test.input)
+			if test.errorKey != "" {
+				if err == nil || err.Error() != test.errorKey {
+					t.Fatalf("got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ref.FileID != test.fileID || ref.LinkID != test.linkID || ref.ScopeID != test.scopeID {
+				t.Fatalf("got %+v", ref)
+			}
+		})
 	}
 }
 
-func TestDirectoryFolderCacheRefresh(t *testing.T) {
+func TestKdocsTeamFolderMount(t *testing.T) {
 	isolateState(t)
-	bytes, err := os.ReadFile("../test/fixtures/feishu-directory.json")
+	fixture := kdocsFixture(t)
+	service := newDirectoryPlugins()
+	service.activate("team")
+	kdocsAuthorized(service)
+	kdocsServers(t, service, fixture, func(tool string, args map[string]any) json.RawMessage {
+		switch tool {
+		case "get_file_info":
+			if args["file_id"] == "teamChild" {
+				return fixture["teamChildDetails"]
+			}
+			return fixture["teamFolderDetails"]
+		case "get_doclib_meta":
+			if args["drive_id"] != "9000000001" {
+				t.Fatal("library lost drive identity")
+			}
+			return fixture["teamDriveMeta"]
+		case "list_files":
+			if args["drive_id"] != "9000000001" {
+				t.Fatal("lost team drive identity")
+			}
+			if args["parent_id"] == "0" {
+				return fixture["teamRootPage"]
+			}
+			return fixture["teamPage"]
+		case "read_file":
+			if args["link_id"] != "teamLinkX" {
+				t.Fatalf("shortcut resolved without link_id: %v", args)
+			}
+			return fixture["teamShortcutRead"]
+		case "get_file_link":
+			if args["file_id"] == "teamTarget" {
+				return fixture["teamShortcutTargetLink"]
+			}
+			if args["file_id"] != "teamShortcut" {
+				t.Fatalf("unexpected link target %v", args["file_id"])
+			}
+			return fixture["teamShortcutLink"]
+		}
+		return nil
+	})
+	mounted, err := service.connect(map[string]any{"providerId": "kdocs-skill", "rootId": "https://365.kdocs.cn/ent/10000001/9000000001/7000000001"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtures := map[string]json.RawMessage{}
-	if err := json.Unmarshal(bytes, &fixtures); err != nil {
+	mount := mounted.(map[string]any)
+	id, root := mount["id"].(string), mount["rootId"].(string)
+	// URL 中的数字文件夹 ID 由 get_file_info 解析成接口真实 ID。
+	if root != "teamFolderX" || mount["scopeId"] != "9000000001" || mount["name"] != "AI应用" {
+		t.Fatalf("team mount: %v", mount)
+	}
+	session, _, err := service.getNode(id, root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	s := newDirectoryPlugins()
-	s.activate("cache")
-	var calls atomic.Int32
+	page, err := service.page(session, root, "", false)
+	if err != nil || len(page.Entries) != 3 || page.Entries[0].Kind != "directory" || page.Entries[1].Kind != "document" {
+		t.Fatalf("team page: %v %v", page, err)
+	}
+	if page.Entries[2].Type != "shortcut" || page.Entries[2].LinkID != "teamLinkX" {
+		t.Fatalf("shortcut identity: %+v", page.Entries[2])
+	}
+	link, err := service.open(id, "teamShortcut")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkValue := link.(map[string]any)
+	if linkValue["url"] != "https://www.kdocs.cn/l/teamTargetLink" || linkValue["wikiUrl"] != "https://www.kdocs.cn/wiki/l/0lteamTargetLink" || linkValue["name"] != "Wiki 索引.otl" {
+		t.Fatalf("shortcut links: %v", linkValue)
+	}
+	if page.Entries[0].ScopeID == "" {
+		t.Fatal("team child lost drive identity")
+	}
+	if _, err := service.page(session, "teamChild", "", false); err != nil {
+		t.Fatal(err)
+	}
+	// 子目录可以独立加入快速访问，并保留团队盘身份。
+	pinned, err := service.pin(id, "teamChild")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinnedMount := pinned.(map[string]any)
+	if pinnedMount["scopeId"] != "9000000001" || pinnedMount["rootId"] != "teamChild" {
+		t.Fatalf("pinned team folder: %v", pinnedMount)
+	}
+	service.remove(pinnedMount["id"].(string))
+
+	// 团队文档库根：没有文件夹实体，用盘 ID 列根目录并以盘名命名。
+	library, err := service.connect(map[string]any{"providerId": "kdocs-skill", "rootId": "https://365.kdocs.cn/ent/10000001/9000000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	libraryMount := library.(map[string]any)
+	if libraryMount["rootId"] != "0" || libraryMount["scopeId"] != "9000000001" || libraryMount["name"] != "示例团队" {
+		t.Fatalf("library mount: %v", libraryMount)
+	}
+	librarySession, _, err := service.getNode(libraryMount["id"].(string), "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootPage, err := service.page(librarySession, "0", "", false)
+	if err != nil || len(rootPage.Entries) != 1 || rootPage.Entries[0].Kind != "directory" {
+		t.Fatalf("library root: %v %v", rootPage, err)
+	}
+	service.remove(libraryMount["id"].(string))
+
+	// 分享链接走 link_id 解析，只接受文件夹。
+	shared, err := service.connect(map[string]any{"providerId": "kdocs-skill", "rootId": "https://www.kdocs.cn/l/teamShareX"})
+	if err != nil || shared.(map[string]any)["rootId"] != "teamFolderX" {
+		t.Fatalf("share link: %v %v", shared, err)
+	}
+	service.remove(shared.(map[string]any)["id"].(string))
+	if len(service.mounts()) != 1 {
+		t.Fatalf("only the first mount should remain: %v", service.mounts())
+	}
+	service.activate("other")
+	if len(service.mounts()) != 0 {
+		t.Fatal("mount crossed projects")
+	}
+	if _, _, err := service.getNode(id, root); err == nil {
+		t.Fatal("session crossed projects")
+	}
+}
+
+func TestKdocsMountRejectsDocuments(t *testing.T) {
+	isolateState(t)
+	fixture := kdocsFixture(t)
+	service := newDirectoryPlugins()
+	service.activate("documents")
+	kdocsAuthorized(service)
+	kdocsServers(t, service, fixture, func(tool string, args map[string]any) json.RawMessage {
+		if tool != "get_file_info" {
+			t.Fatalf("unexpected tool %s", tool)
+		}
+		return fixture["fileDetails"]
+	})
+	if _, err := service.connect(map[string]any{"providerId": "kdocs-skill", "rootId": "https://www.kdocs.cn/l/fileLink"}); err == nil || err.Error() != "KDOCS_FOLDER_ONLY" {
+		t.Fatalf("document mounted as folder: %v", err)
+	}
+	if len(service.mounts()) != 0 {
+		t.Fatal("rejected mount persisted")
+	}
+}
+
+func TestKdocsFolderCacheRefresh(t *testing.T) {
+	isolateState(t)
+	fixture := kdocsFixture(t)
+	service := newDirectoryPlugins()
+	service.activate("cache")
+	kdocsAuthorized(service)
 	var revision atomic.Int32
 	revision.Store(1)
 	var block atomic.Bool
 	started, release := make(chan struct{}), make(chan struct{})
-	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
-		calls.Add(1)
-		response := string(fixtures["firstPage"])
-		if req.URL.Query().Get("folder_token") == "folderA" {
-			response = string(fixtures["nestedPage"])
-		} else if token := req.URL.Query().Get("page_token"); token != "" {
-			if token == "next-2" && block.CompareAndSwap(true, false) {
+	calls := kdocsServers(t, service, fixture, func(tool string, args map[string]any) json.RawMessage {
+		if tool == "list_files" && args["parent_id"] == "folder_A" {
+			return fixture["nestedPage"]
+		}
+		if tool != "list_files" && tool != "list_my_files" {
+			t.Fatalf("unexpected tool %s", tool)
+		}
+		token, _ := args["page_token"].(string)
+		switch token {
+		case "":
+			return json.RawMessage(strings.ReplaceAll(string(fixture["firstPage"]), "next-page", "next-"+strconv.Itoa(int(revision.Load()))))
+		case "next-1":
+			return json.RawMessage(`{"code":0,"data":{"items":[],"next_page_token":"next-2"}}`)
+		case "next-2":
+			if block.CompareAndSwap(true, false) {
 				close(started)
 				<-release
 			}
-			response = string(fixtures["lastPage"])
-		} else {
-			response = strings.ReplaceAll(response, "next-page", fmt.Sprintf("next-%d", revision.Load()))
+			return json.RawMessage(strings.ReplaceAll(string(fixture["lastPage"]), "next-page", ""))
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response))}, nil
+		t.Fatalf("unexpected page token %q", token)
+		return nil
 	})
-	result, err := s.connect(map[string]any{"providerId": "feishu-drive", "rootId": "root", "name": "cache", "token": "fixture"})
+	mounted, err := service.connect(map[string]any{"providerId": "kdocs-skill", "name": "cache"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := result.(map[string]any)["id"].(string)
-	session, _, err := s.getNode(id, "root")
+	id := mounted.(map[string]any)["id"].(string)
+	session, _, err := service.getNode(id, mounted.(map[string]any)["rootId"].(string))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.page(session, "root", "next-1", false); err != nil {
+	root := session.mount.RootID
+	if _, err = service.page(session, root, "next-1", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.page(session, "folderA", "", false); err != nil {
+	if _, err = service.page(session, "folder_A", "", false); err != nil {
 		t.Fatal(err)
 	}
-	s.mu.Lock()
-	cached := session.cache[directoryCacheKey("root", "")]
+	service.mu.Lock()
+	cached := session.cache[directoryCacheKey(root, "")]
 	ttl := time.Until(cached.until)
 	// 用记录的期限验证 48 小时，然后手动推进过期边界，不等待真实时钟。
 	if ttl < 48*time.Hour-time.Minute || ttl > 48*time.Hour {
 		t.Fatalf("TTL=%v", ttl)
 	}
 	cached.until = time.Now().Add(-time.Second)
-	session.cache[directoryCacheKey("root", "")] = cached
-	s.mu.Unlock()
+	session.cache[directoryCacheKey(root, "")] = cached
+	service.mu.Unlock()
 	before := calls.Load()
-	if _, err = s.page(session, "root", "", false); err != nil {
+	if _, err = service.page(session, root, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != before+1 {
 		t.Fatal("expired cache did not refetch")
 	}
 	revision.Store(2)
-	if _, err = s.page(session, "root", "", true); err != nil {
+	if _, err = service.page(session, root, "", true); err != nil {
 		t.Fatal(err)
 	}
 	before = calls.Load()
-	if _, err = s.page(session, "folderA", "", false); err != nil {
+	if _, err = service.page(session, "folder_A", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != before {
 		t.Fatal("unrelated folder cache evicted")
 	}
-	if _, err = s.page(session, "root", "next-1", false); err == nil || err.Error() != "OUTSIDE_MOUNT" {
+	if _, err = service.page(session, root, "next-1", false); err == nil || err.Error() != "OUTSIDE_MOUNT" {
 		t.Fatalf("old cursor: %v", err)
+	}
+	// 刷新后重新登记分页游标，再验证刷新会让在途的旧页作废且不写回缓存。
+	if _, err = service.page(session, root, "", false); err != nil {
+		t.Fatal(err)
 	}
 	block.Store(true)
 	stale := make(chan error, 1)
-	go func() { _, err := s.page(session, "root", "next-2", false); stale <- err }()
-	waitWorkspace(t, started)
-	revision.Store(3)
-	if _, err = s.page(session, "root", "", true); err != nil {
+	go func() { _, err := service.page(session, root, "next-2", false); stale <- err }()
+	<-started
+	if _, err = service.page(session, root, "", true); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
-	if err := waitWorkspace(t, stale); err == nil || err.Error() != "SUPERSEDED" {
+	if err := <-stale; err == nil || err.Error() != "SUPERSEDED" {
 		t.Fatalf("old page committed: %v", err)
 	}
-	s.mu.Lock()
-	_, hit := session.cache[directoryCacheKey("root", "next-2")]
-	s.mu.Unlock()
+	service.mu.Lock()
+	_, hit := session.cache[directoryCacheKey(root, "next-2")]
+	service.mu.Unlock()
 	if hit {
 		t.Fatal("old in-flight page repopulated cache")
 	}

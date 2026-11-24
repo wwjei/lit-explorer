@@ -31,7 +31,7 @@
 ### 3.1 登录要重来一次
 
 内嵌页面跑在独立的 `persist:web-docs` 会话里，和系统浏览器的 cookie 不共享。
-所以第一次打开飞书 / Notion / 语雀时，需要在应用里登录一次；之后重启仍然在线。
+所以第一次打开金山文档 / Notion / 语雀时，需要在应用里登录一次；之后重启仍然在线。
 
 风险是**部分站点的登录流程会拒绝嵌入式浏览器**：Google 系账号经常直接拦，
 企业 SSO 可能依赖弹窗。这类站点通常会在视图里显示自己的拒绝页（不是加载失败），
@@ -90,7 +90,7 @@
 {
   "c:/users/me/project": [
     { "path": "C:\\Users\\me\\project\\README.md", "name": "README.md", "isDir": false, "kind": "md" },
-    { "url": "https://example.feishu.cn/docx/xxxx", "name": "接口设计", "kind": "web", "isDir": false }
+    { "url": "https://www.kdocs.cn/l/xxxx", "name": "接口设计", "kind": "web", "isDir": false }
   ]
 }
 ```
@@ -173,7 +173,7 @@ function sanitizeWebUrl(raw) {
 
 ## 9. 待实测
 
-- 飞书文档、Google Docs、Notion、语雀、Confluence 在 `WebContentsView` 里的登录与
+- 金山文档、Google Docs、Notion、语雀、Confluence 在 `WebContentsView` 里的登录与
   渲染表现；结果决定兜底文案和默认 UA；
 - Windows 125% / 150% 缩放下的坐标对齐；
 - 两三个网页固定列同时打开时的内存占用。

@@ -18,7 +18,8 @@ TestWithin 按当前平台验证路径边界和大小写规则，所有平台均
 - S2–S16：Markdown、路径、契约、目录/授权、保存队列与版本检测、48 小时目录缓存。
 - C/P/E/F/R/D/W/L：渲染竞态、布局、SVG、查找、刷新、云目录及界面所有权。
 - L1–L4：销毁窗格、保存中撤销、导航代次、遮挡和 picker 归属。
-- D4 / S16 / TestDirectoryFolderCacheRefresh：单文件夹刷新、分页失效与旧请求隔离。
+- D4 / S16 / TestKdocsFolderCacheRefresh：单文件夹刷新、分页失效与旧请求隔离。
+- `KDOCS_E2E=1 go test -run TestKdocsLiveLocal`：同时需要 `test/e2e/kdocs.local.json`，才访问真实金山账号；该文件被 gitignore，普通 CI 与全量测试自动跳过。
 - TestProductDataMigration / TestProductMigrationFromFormerRuntime / TestProductMigrationDoesNotCopyLinks：
   升级迁移、保留新数据、不恢复退出凭据、不导入不兼容密文、不复制链接或提交半成品。
 - scripts/verify-installer.ps1：CI 临时安装目录中验证产品身份、安装、升级及卸载。

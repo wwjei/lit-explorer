@@ -74,7 +74,7 @@ async function waitPage(runPage, expr, timeout) {
 /** 等这次 stubList 给的条目真的渲染出来，而不是上一段留下的行 */
 async function waitStubbedRows(runPage) {
   const want = JSON.stringify(stubbedEntries.slice().sort());
-  await waitPage(runPage, `JSON.stringify([...document.querySelectorAll('.col[data-col="0"] .row .nm')]
+  await waitPage(runPage, `JSON.stringify([...document.querySelectorAll('.col[data-col="0"] .row:not(.fav-row) .nm')]
     .map(e=>e.textContent.trim()).sort()) === ${JSON.stringify(want)}`);
 }
 
@@ -531,7 +531,7 @@ async function main() {
       const project=document.querySelector('#root-name').textContent;
       document.querySelector('.prose a').click();
       await waitFor(()=>document.querySelector('.prose')?.textContent.includes('SIBLING_REFERENCE'));
-      document.querySelector('[data-project-root]').click();
+      document.querySelector('[data-crumb="-1"]').click();
       await waitFor(()=>row('inside.txt'));
       return {project, returned:!!row('inside.txt'), linkForm};
     })()`);
@@ -545,7 +545,7 @@ async function main() {
       await waitFor(()=>document.querySelector('.prose')?.textContent.includes('SIBLING_REFERENCE'));
     })()`);
     createdWin.webContents.send('workspace:opened', f.ws);
-    await runPage(`waitFor(()=>document.querySelector('.prose')?.textContent.includes('SIBLING_REFERENCE') && document.querySelector('[data-project-root]'))`);
+    await runPage(`waitFor(()=>document.querySelector('.prose')?.textContent.includes('SIBLING_REFERENCE') && document.querySelector('[data-crumb="-1"]'))`);
     ok('重新打开项目恢复外部目录及选中文件', true);
     createdWin.webContents.send('app:toggle-favorite', {path: external, isDir: true});
     await runPage(`waitFor(()=>![...document.querySelectorAll('.fav-row')].some(e=>e.dataset.favKey===${JSON.stringify(external)}))`);
@@ -553,149 +553,193 @@ async function main() {
     ipcMain.removeHandler('references:list'); ipcMain.handle('references:list', () => []);
   });
 
-  await run('D1', '云目录插件：文件夹与 Wiki 快捷项', async () => {
-    const f=await prepare(); const runPage=await renderer();
-    const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/feishu-directory.json');
-    let saved={};
-    const service=createDirectoryPlugins({store:{load:async()=>saved,patch:async(p)=>{saved={...saved,...p};}},fetch:async(raw,options)=>{
-      const url=new URL(raw);let data;
-      if(url.pathname.endsWith('get_node')) data=fixture.wikiRoot;
-      else if(url.pathname.includes('/wiki/')) data=fixture.wikiPage;
-      else if(url.pathname.endsWith('batch_query')) {
-        const doc=JSON.parse(options.body).request_docs[0];
-        data=doc.doc_token==='docA'?fixture.details:{code:0,data:{metas:[{doc_token:doc.doc_token,doc_type:doc.doc_type,title:'Wiki 实体 '+doc.doc_token,url:'https://tenant.feishu.cn/docx/'+doc.doc_token}]}};
-      } else if(url.searchParams.get('folder_token')==='folderA') data=fixture.nestedPage;
-      else data=url.searchParams.get('page_token')?fixture.lastPage:fixture.firstPage;
-      return new Response(JSON.stringify(data));
-    }});
-    service.activate(f.ws);
-    ipcMain.removeHandler('directories:call');
-    ipcMain.handle('directories:call',(_e,method,args)=>invokeDirectoryPlugin(service,method,args));
-    stubList(f.ws,['cloud-placeholder.md']);stubRead(()=>({text:'# LOCAL',size:7}));
+  await run('R3', '快速访问目录在项目根右侧打开，home 回项目根', async () => {
+    const f=await prepare(),runPage=await renderer();
+    const second=path.join(f.ws,'二级'),third=path.join(second,'三级');
+    fs.mkdirSync(third,{recursive:true});
+    fs.writeFileSync(path.join(third,'三级.md'),'# THIRD');
+    fs.writeFileSync(path.join(second,'二级.md'),'# SECOND');
+    fs.writeFileSync(path.join(f.ws,'一级.md'),'# FIRST');
+    ipcMain.removeHandler('fs:list');ipcMain.handle('fs:list',(_e,p)=>fsApi.listDir(p));
+    ipcMain.removeHandler('fs:read');ipcMain.handle('fs:read',(_e,p)=>fsApi.readFileForPreview(p));
     createdWin.webContents.send('workspace:opened',f.ws);
     const result=await runPage(`(async()=>{
-      const type=(name,value)=>{document.querySelector('.cloud-connect [name="'+name+'"]').value=value;};
-      const connect=async(provider,root,name)=>{
-        document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();
-        await waitFor(()=>document.querySelector('.cloud-connect'));
-        type('providerId',provider);type('rootId',root);type('name',name);type('authMode','token'); document.querySelector('[name=authMode]').dispatchEvent(new Event('change')); type('token','fixture-secret');
-        document.querySelector('.cloud-connect').requestSubmit();
-        return document.querySelector('.cloud-connect [name=token]')?.value==='';
-      };
-      await waitFor(()=>document.querySelector('.row:not(.fav-row)')?.textContent.includes('cloud-placeholder.md'));
-      [...document.querySelectorAll('.row:not(.fav-row)')].find(e=>e.textContent.includes('cloud-placeholder.md')).click();
-      await waitFor(()=>document.querySelector('.prose')?.textContent.includes('LOCAL'));
-      PV.pane.pinCurrent();
-      const cleared=await connect('feishu-drive','https://tenant.feishu.cn/drive/folder/root','云目录');
-      await waitFor(()=>document.querySelectorAll('.cloud-entry').length===2);
-      document.querySelector('[data-cloud-entry="0"]').click();
-      await waitFor(()=>document.querySelector('.cloud-entries')?.textContent.includes('接口'));
-      const nested=true;
-      document.querySelector('[data-cloud-up]').click();
-      await waitFor(()=>document.querySelectorAll('.cloud-entry').length===2);
-      document.querySelector('[data-cloud-next]').click();
-      await waitFor(()=>document.querySelectorAll('.cloud-entry').length===3);
-      document.querySelector('[data-cloud-detail="1"]').click();
-      await waitFor(()=>document.querySelector('.cloud-details')?.textContent.includes('最新'));
-      const details=true;
-      document.querySelector('[data-cloud-entry="1"]').click();
-      await waitFor(()=>!document.querySelector('.cloud-dialog[open]') && document.querySelector('.pv-nm')?.textContent.includes('最新'));
-      const preview=true;
-      PV.pane.pinCurrent();
-      const noSignedUrls=!JSON.stringify(PV.pane.layoutSnapshot()).includes('feishu.cn');
-      await connect('feishu-wiki','https://tenant.feishu.cn/wiki/wikiRoot','Wiki目录');
-      await waitFor(()=>document.querySelector('.cloud-entry')?.textContent.includes('子文档'));
-      const wiki=true;
-      const rootOpens=!document.querySelector('[data-cloud-current-document]').hidden;
-      document.querySelector('[data-cloud-current-document]').click();
-      await waitFor(()=>!document.querySelector('.cloud-dialog[open]') && document.querySelector('.pv-nm')?.textContent.includes('wikiDocRoot'));
-      [...document.querySelectorAll('.cloud-fav')].find(e=>e.textContent.includes('Wiki目录')).click();
-      await waitFor(()=>document.querySelector('[data-cloud-entry="0"]'));
-      document.querySelector('[data-cloud-entry="0"]').click();
-      await waitFor(()=>!document.querySelector('.cloud-dialog[open]') && document.querySelector('.pv-nm')?.textContent.includes('wikiDocChild'));
-      [...document.querySelectorAll('.cloud-fav')].find(e=>e.textContent.includes('云目录')).querySelector('[data-cloud-remove]').click();
-      await waitFor(()=>document.querySelectorAll('.cloud-fav').length===1);
-      return {cleared,nested,details,preview,wiki,rootOpens,noSignedUrls,localPinPreserved:PV.pane.allPanes().some(p=>p.pinned&&p.node?.name==='cloud-placeholder.md')};
+      const rows=(col)=>[...document.querySelectorAll('#cols .col[data-col="'+col+'"] .row:not(.fav-row)')];
+      const named=(col,name)=>rows(col).find(e=>e.textContent.includes(name));
+      await waitFor(()=>named(0,'二级'));
+      named(0,'二级').querySelector('.row-fav').click();
+      await waitFor(()=>document.querySelector('.fav-row'));
+      document.querySelector('.fav-row').click();
+      await waitFor(()=>named(1,'三级'));
+      const direct=!!named(1,'三级')&&!rows(1).some(e=>e.querySelector('.nm')?.textContent.trim()==='一级')&&!rows(1).some(e=>e.querySelector('.nm')?.textContent.trim()==='二级');
+      const count=document.querySelectorAll('#cols .col').length;
+      const rootHead=document.querySelector('#cols .col[data-col="0"] .col-head b').textContent;
+      const favHead=document.querySelector('#cols .col[data-col="1"] .col-head b').textContent;
+      const rootStays=!!named(0,'一级')&&!!named(0,'二级');
+      document.querySelector('[data-crumb="-1"]').click();
+      await waitFor(()=>document.querySelectorAll('#cols .col').length===1&&named(0,'一级'));
+      return {direct,count,rootHead,favHead,rootStays,home:!!named(0,'一级')&&!document.querySelector('#cols .col[data-col="1"]')};
     })()`);
-    ok('提交连接后立即清空页面令牌',result.cleared,result);
-    ok('文件夹分页、详情和在线预览可用',result.nested&&result.details&&result.preview,result);
-    ok('Wiki 目录可浏览，并可打开节点自身与子文档',result.wiki&&result.rootOpens,result);
-    ok('解析出的文档链接不写入布局',result.noSignedUrls,result);
-    ok('移除云来源保留其他本地固定预览',result.localPinPreserved,result);
-    ok('挂载配置不保存令牌',!JSON.stringify(saved).includes('fixture-secret'));
-    eq('移除一个来源保留其他来源',(await service.mounts()).length,1);
-    for(const mount of await service.mounts()) await service.remove(mount.id);
-    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,method)=>({value:method==='mounts'||method==='providers'?[]:true}));
-    await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');
-    await clearPinnedColumns(runPage);
+    ok('目录收藏在项目根右侧直接展开它的子项',result.direct&&result.count===2&&result.favHead==='二级',result);
+    ok('左栏始终保留项目根目录',result.rootStays&&result.rootHead===path.basename(f.ws),result);
+    ok('home 回到项目根目录',result.home,result);
+    createdWin.webContents.send('app:toggle-favorite',{path:second,isDir:true});
+    await waitPage(runPage,`![...document.querySelectorAll('.fav-row')].some(e=>e.textContent.includes('二级'))`);
   });
 
-  await run('D2', '飞书浏览器授权连接文件夹与关闭取消', async () => {
-    const f=await prepare(), runPage=await renderer();
-    const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/feishu-auth.json'), directory=require('./fixtures/feishu-directory.json');
-    let saved={}, clock=100000, opened=[], replies=[], cancelled=false, fast=true;
-    const service=createDirectoryPlugins({authNow:()=>clock,store:{load:async()=>saved,patch:async(p)=>{saved={...saved,...p};}},fetch:async(raw,options)=>{
-      const url=new URL(raw);
-      if(url.host==='accounts.feishu.cn') return new Response(JSON.stringify(replies.shift()));
-      eq('目录请求由宿主填入授权令牌',options.headers.Authorization,'Bearer access-fixture');
-      return new Response(JSON.stringify(url.pathname.endsWith('batch_query') ? directory.details : directory.firstPage));
-    }});
-    service.activate(f.ws);
-    ipcMain.removeHandler('directories:call');
-    ipcMain.handle('directories:call',async(_e,method,args)=>{
-      if(method==='authPoll') clock+=1000;
-      if(method==='cancel') cancelled=true;
-      const result=await invokeDirectoryPlugin(service,method,args);
-      if(fast && result.value?.interval) result.value.interval=0.001;
-      return result;
-    });
-    ipcMain.removeHandler('web:open-external');
-    ipcMain.handle('web:open-external',(_e,url)=>{opened.push(url);return true;});
-    stubList(f.ws,['auth-placeholder.md']);stubRead(()=>({text:'# AUTH',size:6}));
-    createdWin.webContents.send('workspace:opened',f.ws);
-    replies=[fixture.registration,fixture.registered,fixture.device,fixture.token];
-    const result=await runPage(`(async()=>{
-      await waitFor(()=>document.querySelector('.row:not(.fav-row)')?.textContent.includes('auth-placeholder.md'));
-      document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();
-      const form=document.querySelector('.cloud-connect');
-      form.elements.providerId.value='feishu-drive'; form.elements.rootId.value='https://tenant.feishu.cn/drive/folder/root';
-      form.elements.name.value='浏览器授权目录'; form.requestSubmit();
-      await waitFor(()=>document.querySelectorAll('.cloud-entry').length===2);
-      document.querySelector('[data-cloud-entry="1"]').click();
-      await waitFor(()=>!document.querySelector('dialog.cloud-dialog').open);
-      return {noSecret:!document.body.textContent.includes('access-fixture'), preview:PV.pane.allPanes().some(p=>p.node?.url?.includes('/docx/docA'))};
-    })()`);
-    eq('注册与授权分别打开官方浏览器页面',opened.length,2);
-    ok('两次确认后打开具体文档',result.preview,result);
-    ok('访问令牌未进入界面',result.noSecret,result);
-    ok('授权凭据不写入设置',!/access-fixture|refresh-fixture|local-app-secret/.test(JSON.stringify(saved)));
-    fast=false; replies=[fixture.device];
-    await runPage(`(async()=>{
-      document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();const form=document.querySelector('.cloud-connect');
-      form.elements.rootId.value='root';form.elements.authMode.value='application';form.elements.authMode.dispatchEvent(new Event('change'));
-      form.elements.appId.value='cli_fixture';form.elements.appSecret.value='own-secret';form.requestSubmit();
-      await waitFor(()=>document.querySelector('.cloud-message')?.textContent.includes('确认云文档'));
-      if(form.elements.appSecret.value!=='') throw Error('secret not cleared');
-      document.querySelector('[data-cloud-close]').click();
-    })()`);
-    await waitPage(runPage,`!document.querySelector('dialog.cloud-dialog').open`);
-    await runPage("pv.directoryCall('providers')");
-    ok('关闭表单取消待授权流程',cancelled);
-    ipcMain.removeHandler('web:open-external');ipcMain.handle('web:open-external',()=>({ok:true}));
-    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,method)=>({value:method==='mounts'||method==='providers'?[]:true}));
-    await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');await clearPinnedColumns(runPage);
-  });
-
-  await run('D3', '金山内置授权、目录快捷项与网页预览', async () => {
+  await run('D1', '云目录多列导航：团队文件夹、子目录与文档', async () => {
     const f=await prepare(),runPage=await renderer();
     const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
+    const {sseFrame}=require('./helpers.cjs');
+    const fixture=require('./fixtures/kdocs-skill.json');
+    let saved={},secure={token:'skill-fixture-secret',expiresAt:Date.now()+3600*1000},opened=[];
+    const service=createDirectoryPlugins({kdocsCredentials:{load:async()=>secure,save:async(v)=>{secure=v;return true;},remove:async()=>{secure=null;}},store:{load:async()=>saved,patch:async(p)=>{saved={...saved,...p};}},fetch:async(raw,options)=>{
+      const url=new URL(raw),body=JSON.parse(options.body);let data;
+      if(url.hostname==='api.wps.cn') data=fixture.authorized;
+      else if(body.tool==='read_file') data=fixture.teamShortcutRead;
+      else if(body.tool==='get_file_link') data=body.args.file_id==='teamTarget'?fixture.teamShortcutTargetLink:body.args.file_id==='teamShortcut'?fixture.teamShortcutLink:fixture.link;
+      else if(body.tool==='get_file_info') data=body.args.file_id==='teamChild'?fixture.teamChildDetails:fixture.teamFolderDetails;
+      else if(body.tool==='list_files') data=body.args.parent_id==='0'?fixture.teamRootPage:body.args.parent_id==='teamChild'?fixture.teamChildPage:body.args.parent_id==='teamGrand'?fixture.teamGrandPage:fixture.teamPage;
+      else throw new Error('unexpected tool '+body.tool);
+      return new Response(sseFrame(data));
+    }});
+    service.activate(f.ws);
+    await service.connect({providerId:'kdocs-skill',rootId:'https://365.kdocs.cn/ent/10000001/9000000001/7000000001'});
+    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,m,a)=>invokeDirectoryPlugin(service,m,a));
+    ipcMain.removeHandler('web:open-external');ipcMain.handle('web:open-external',(_e,url)=>{opened.push(url);return {ok:true};});
+    stubList(f.ws,['local.md']);stubRead(()=>({text:'# LOCAL',size:7}));
+    createdWin.webContents.send('workspace:opened',f.ws);
+    const result=await runPage(`(async()=>{
+      await waitFor(()=>document.querySelector('.cloud-fav'));
+      document.querySelector('.cloud-fav').click();
+      await waitFor(()=>document.querySelectorAll('#cols .col[data-col="1"] .col-list .row').length===3);
+      const rowAt=(col,name)=>[...document.querySelectorAll('#cols .col[data-col="'+col+'"] .col-list .row')].find(e=>e.textContent.includes(name));
+      const badge=document.querySelector('#cols .col[data-col="1"] .col-badge')?.textContent.trim()==='云';
+      const title=document.querySelector('#root-name').textContent;
+      const rootStays=[...document.querySelectorAll('#cols .col[data-col="0"] .col-list .row')].some(e=>e.textContent.includes('local.md'));
+      const shortcut=rowAt(1,'Wiki 索引');
+      shortcut.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:120,clientY:160}));
+      await waitFor(()=>document.querySelector('.cloud-context-menu'));
+      const labels=[...document.querySelectorAll('.cloud-context-menu button')].map(e=>e.textContent.trim());
+      [...document.querySelectorAll('.cloud-context-menu button')].find(e=>e.textContent.includes('Wiki')).click();
+      await waitFor(()=>!document.querySelector('.cloud-context-menu'));
+      const menuClosed=!document.querySelector('.cloud-context-menu');
+      rowAt(1,'Wiki 索引').click();
+      await waitFor(()=>PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/teamTargetLink'));
+      const shortcutWeb=PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/teamTargetLink');
+      rowAt(1,'子目录').click();
+      await waitFor(()=>document.querySelectorAll('#cols .col[data-col="2"] .col-list .row').length===2);
+      const two=document.querySelectorAll('#cols .col').length===3;
+      rowAt(2,'深层目录').click();
+      await waitFor(()=>document.querySelectorAll('#cols .col').length===4);
+      await waitFor(()=>document.querySelector('#cols .col[data-col="3"] .col-note')?.textContent.includes('空目录'));
+      const three=document.querySelectorAll('#cols .col').length===4;
+      rowAt(2,'子目录文档').click();
+      await waitFor(()=>PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/fixtureDoc'));
+      const web=PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/fixtureDoc');
+      const collapsed=document.querySelectorAll('#cols .col').length===3;
+      rowAt(1,'子目录').querySelector('.row-fav').click();
+      await waitFor(()=>document.querySelectorAll('.cloud-fav').length===2);
+      const pinned=[...document.querySelectorAll('.cloud-fav')].some(e=>e.textContent.includes('子目录'));
+      [...document.querySelectorAll('.cloud-fav')].find(e=>e.textContent.includes('子目录')).querySelector('.cloud-remove').click();
+      await waitFor(()=>document.querySelectorAll('.cloud-fav').length===1);
+      document.querySelector('[data-crumb="-1"]').click();
+      await waitFor(()=>[...document.querySelectorAll('.row:not(.fav-row)')].some(e=>e.textContent.includes('local.md')));
+      const local=[...document.querySelectorAll('.row:not(.fav-row)')].some(e=>e.textContent.includes('local.md'));
+      return {badge,title,two,three,web,collapsed,pinned,local,labels,menuClosed,shortcutWeb,rootStays};
+    })()`);
+    ok('云目录作为项目根右侧第一栏并带云标记',result.badge&&result.title.startsWith('云文档 ·'),result);
+    ok('打开云目录时左栏仍保留项目根',result.rootStays,result);
+    ok('快捷方式右键提供云文档与 Wiki 两个入口',result.labels.join('|')==='在云文档打开|在 Wiki 打开'&&result.menuClosed,result);
+    ok('快捷方式左键打开实际文档而非入口页',result.shortcutWeb,result);
+    const wikiUrl='https://www.kdocs.cn/wiki/l/0lteamTargetLink';
+    for(let end=Date.now()+2000;!opened.includes(wikiUrl)&&Date.now()<end;) await sleep(10);
+    ok('Wiki 入口交给系统浏览器',opened.includes(wikiUrl),opened);
+    ok('子目录与更深一级共用多列导航',result.two&&result.three,result);
+    ok('点击云文件打开在线预览并收起更深一栏',result.web&&result.collapsed,result);
+    ok('子目录可加入并移出快速访问',result.pinned,result);
+    ok('返回项目目录继续浏览本地文件',result.local,result);
+    const mounts=await service.mounts();eq('移出后只剩根挂载',mounts.length,1);
+    for(const mount of mounts) await service.remove(mount.id);
+    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,method)=>({value:method==='mounts'||method==='providers'?[]:true}));
+    ipcMain.removeHandler('web:open-external');ipcMain.handle('web:open-external',()=>({ok:true}));
+    await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');await clearPinnedColumns(runPage);
+    // 收起云目录再回到项目根，避免把云状态留给下一段。
+    createdWin.webContents.send('workspace:opened',f.ws);
+    await waitStubbedRows(runPage);
+  });
+
+  await run('D2', '云目录先读第一页，滚动到底再取下一页', async () => {
+    const f=await prepare(),runPage=await renderer();
+    const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
+    const {sseFrame}=require('./helpers.cjs');
+    const fixture=require('./fixtures/kdocs-skill.json');
+    const bulk=Array.from({length:40},(_,i)=>({id:'bulk'+i,name:'批量文件 '+String(i).padStart(2,'0'),type:'file',drive_id:'9000000001',parent_id:'folderPageX',mtime:1700000200+i}));
+    const first={code:0,data:{drive_id:'9000000001',parent_id:'folderPageX',items:bulk,next_page_token:'page-two'}};
+    const second={code:0,data:{drive_id:'9000000001',parent_id:'folderPageX',items:[{id:'tailDoc',name:'末尾文档',type:'file',drive_id:'9000000001',parent_id:'folderPageX',mtime:1700000300}],next_page_token:''}};
+    const details={code:0,data:{id:'folderPageX',name:'分页目录',type:'folder',drive_id:'9000000001',parent_id:'0',mtime:1700000100}};
+    let pageCalls=0,lastToken=null;
+    let saved={},secure={token:'skill-fixture-secret',expiresAt:Date.now()+3600*1000};
+    const service=createDirectoryPlugins({kdocsCredentials:{load:async()=>secure,save:async(v)=>{secure=v;return true;},remove:async()=>{secure=null;}},store:{load:async()=>saved,patch:async(p)=>{saved={...saved,...p};}},fetch:async(raw,options)=>{
+      const url=new URL(raw),body=JSON.parse(options.body);let data;
+      if(url.hostname==='api.wps.cn') data=fixture.authorized;
+      else if(body.tool==='get_file_info') data=details;
+      else if(body.tool==='list_files'){
+        pageCalls++;
+        if(body.args.page_token==='page-two'){lastToken='page-two';data=second;}
+        else data=first;
+      } else throw new Error('unexpected tool '+body.tool);
+      return new Response(sseFrame(data));
+    }});
+    service.activate(f.ws);await service.connect({providerId:'kdocs-skill',rootId:'folderPageX'});
+    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,m,a)=>invokeDirectoryPlugin(service,m,a));
+    stubList(f.ws,['local.md']);stubRead(()=>({text:'# LOCAL',size:7}));
+    createdWin.webContents.send('workspace:opened',f.ws);
+    const firstPage=await runPage(`(async()=>{
+      await waitFor(()=>document.querySelector('.cloud-fav'));
+      await waitFor(()=>[...document.querySelectorAll('.row:not(.fav-row)')].some(e=>e.textContent.includes('local.md')));
+      [...document.querySelectorAll('.row:not(.fav-row)')].find(e=>e.textContent.includes('local.md')).click();
+      await waitFor(()=>document.querySelector('.prose')?.textContent.includes('LOCAL'));
+      document.querySelector('#btn-refresh').classList.add('is-changed');
+      document.querySelector('.cloud-fav').click();
+      await waitFor(()=>document.querySelectorAll('#cols .col[data-col="1"] .col-list .row').length===40);
+      const rows=()=>document.querySelectorAll('#cols .col[data-col="1"] .col-list .row');
+      return {before:rows().length,
+        footer:document.querySelector('#cols .col[data-col="1"] .cloud-more')?.textContent,
+        red:document.querySelector('#btn-refresh').classList.contains('is-changed'),
+        emptyReset:PV.pane.allPanes().every(p=>p.node||!p.changed)};
+    })()`);
+    eq('首屏只渲染第一页',firstPage.before,40);
+    ok('有下一页时显示加载入口',/加载更多/.test(firstPage.footer||''),firstPage);
+    ok('第一页不预取下一页',pageCalls===1,{pageCalls,lastToken});
+    ok('进入云目录后刷新按钮不再保持红色',firstPage.red===false&&firstPage.emptyReset,firstPage);
+    const result=await runPage(`(async()=>{
+      const rows=()=>document.querySelectorAll('#cols .col[data-col="1"] .col-list .row');
+      const list=document.querySelector('#cols .col[data-col="1"] .col-list');
+      list.scrollTop=list.scrollHeight;
+      list.dispatchEvent(new Event('scroll'));
+      await waitFor(()=>rows().length===41);
+      return {after:rows().length,tail:[...rows()].some(e=>e.textContent.includes('末尾文档'))};
+    })()`);
+    ok('滚动到底后追加下一页',result.after===41&&result.tail&&pageCalls===2&&lastToken==='page-two',{result,pageCalls,lastToken});
+    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,m)=>({value:m==='mounts'||m==='providers'?[]:true}));
+    await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');
+  });
+
+  await run('D3', '金山连接表单、浏览器授权与重新登录', async () => {
+    const f=await prepare(),runPage=await renderer();
+    const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
+    const {sseFrame}=require('./helpers.cjs');
     const fixture=require('./fixtures/kdocs-skill.json');let saved={},secure=null,clock=100000,opened=[];
     const service=createDirectoryPlugins({authNow:()=>clock,kdocsCredentials:{load:async()=>secure,save:async(v)=>{secure=v;return true;},remove:async()=>{secure=null;}},store:{load:async()=>saved,patch:async(p)=>{saved={...saved,...p};}},fetch:async(raw,options)=>{
-      const url=new URL(raw),body=JSON.parse(options.body);
-      const data=url.hostname==='api.wps.cn'?fixture.authorized:body.tool==='get_file_link'?fixture.link:body.tool==='get_file_info'?(body.args.file_id==='folder_A'?fixture.folderDetails:fixture.fileDetails):body.tool==='list_files'?fixture.nestedPage:body.args.page_token?fixture.lastPage:fixture.firstPage;
-      return new Response(JSON.stringify(data));
+      const url=new URL(raw),body=JSON.parse(options.body);let data;
+      if(url.hostname==='api.wps.cn') data=fixture.authorized;
+      else if(body.tool==='get_file_link') data=fixture.link;
+      else if(body.tool==='get_file_info') data=body.args.file_id==='folder_A'?fixture.folderDetails:fixture.fileDetails;
+      else if(body.tool==='list_files') data=fixture.nestedPage;
+      else if(body.args.page_token) data=fixture.lastPage;
+      else data=fixture.firstPage;
+      return new Response(sseFrame(data));
     }});
     service.activate(f.ws);ipcMain.removeHandler('directories:call');
     ipcMain.handle('directories:call',async(_e,method,args)=>{if(method==='kdocsAuthPoll')clock+=1000;const result=await invokeDirectoryPlugin(service,method,args);if(result.value?.interval)result.value.interval=0.001;return result;});
@@ -703,39 +747,46 @@ async function main() {
     stubList(f.ws,['kdocs-placeholder.md']);stubRead(()=>({text:'# Kdocs',size:7}));
     createdWin.webContents.send('workspace:opened',f.ws);
     const result=await runPage(`(async()=>{
-      await waitFor(()=>document.querySelector('.row:not(.fav-row)')?.textContent.includes('kdocs-placeholder.md'));
-      document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();const form=document.querySelector('.cloud-connect');
-      const options=[...form.elements.providerId.options].map(o=>o.value);
-      form.elements.providerId.value='kdocs-skill';form.elements.providerId.dispatchEvent(new Event('change'));
-      const browserLogin=form.elements.authMode.value==='kdocs'&&!form.elements.token.required&&document.querySelector('[data-auth-token]').hidden;
+      await waitFor(()=>[...document.querySelectorAll('.row:not(.fav-row)')].some(e=>e.textContent.includes('kdocs-placeholder.md')));
+      document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();
+      await waitFor(()=>document.querySelector('.cloud-connect'));
+      const singleSource=!document.querySelector('.cloud-connect select')&&!document.querySelector('.cloud-connect [name=token]');
+      const form=document.querySelector('.cloud-connect');
       form.elements.rootId.value='';form.elements.name.value='我的金山文档';form.requestSubmit();
-      await waitFor(()=>document.querySelector('.cloud-entry')?.textContent.includes('参考资料'));
-      document.querySelector('[data-cloud-next]').click();await waitFor(()=>document.querySelectorAll('.cloud-entry').length===2);
-      document.querySelector('[data-cloud-entry="0"]').click();await waitFor(()=>document.querySelector('.cloud-entry')?.textContent.includes('接口说明'));
-      document.querySelector('[data-cloud-detail="0"]').click();await waitFor(()=>document.querySelector('.cloud-details')?.textContent.includes('1700000030'));
-      document.querySelector('[data-cloud-pin]').click();await waitFor(()=>document.querySelectorAll('.cloud-fav').length===2);
-      document.querySelector('[data-cloud-close]').click();
-      [...document.querySelectorAll('.cloud-fav')].find(e=>e.textContent.includes('我的金山文档')).querySelector('[data-cloud-remove]').click();
+      await waitFor(()=>document.querySelector('.cloud-message')?.textContent.includes('请在浏览器'));
       await waitFor(()=>document.querySelectorAll('.cloud-fav').length===1);
-      document.querySelector('.cloud-fav').click();await waitFor(()=>document.querySelector('.cloud-entry')?.textContent.includes('接口说明'));
-      document.querySelector('[data-cloud-entry="0"]').click();await waitFor(()=>!document.querySelector('dialog.cloud-dialog').open);
-      return {browserLogin,onlyFolders:!options.includes('feishu-document')&&!options.includes('feishu-wiki-document'),preview:PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/fixtureDoc'),noSignedUrls:!JSON.stringify(PV.pane.layoutSnapshot()).includes('kdocs.cn'),noToken:!document.body.textContent.includes('skill-fixture-secret')};
+      await waitFor(()=>document.querySelector('#cols .col[data-col="1"] .col-list .row')?.textContent.includes('参考资料'));
+      [...document.querySelectorAll('#cols .col[data-col="1"] .col-list .row')].find(e=>e.textContent.includes('参考资料')).click();
+      await waitFor(()=>document.querySelector('#cols .col[data-col="2"] .col-list .row')?.textContent.includes('接口说明'));
+      [...document.querySelectorAll('#cols .col[data-col="2"] .col-list .row')].find(e=>e.textContent.includes('接口说明')).click();
+      await waitFor(()=>PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/fixtureDoc'));
+      return {singleSource,preview:PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/fixtureDoc'),noToken:!document.body.textContent.includes('skill-fixture-secret')};
     })()`);
-    ok('金山无需手动 token，使用浏览器登录',result.browserLogin,result);
+    ok('连接表单只有一个来源，没有令牌输入',result.singleSource,result);
     ok('浏览器只打开官方授权引导页',opened.length===1&&opened[0].startsWith('https://mcp-center.wps.cn/kdocs-auth/auth-guide?auth_code='),opened);
-    ok('来源选择不含单文档插件',result.onlyFolders,result);
-    ok('子目录快捷项可独立浏览并打开文档',result.preview,result);
-    ok('金山在线链接不进入持久化布局',result.noSignedUrls,result);
-    ok('界面和普通设置均不含凭据',result.noToken&&!JSON.stringify(saved).includes('skill-fixture-secret'));
+    ok('授权后直接进入多列云目录并打开文档',result.preview,result);
+    ok('界面不出现访问令牌',result.noToken,result);
+    ok('普通设置不含凭据',!JSON.stringify(saved).includes('skill-fixture-secret'));
+
     service.activate(f.ws);await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');
-    await runPage(`(async()=>{document.querySelector('.cloud-fav').click();await waitFor(()=>document.querySelector('.cloud-connect'));document.querySelector('.cloud-connect').requestSubmit();await waitFor(()=>document.querySelector('.cloud-entry'));document.querySelector('[data-cloud-close]').click();})()`);
+    await runPage(`(async()=>{await waitFor(()=>document.querySelector('.cloud-fav'));document.querySelector('.cloud-fav').click();await waitFor(()=>document.querySelector('#cols .col[data-col="1"] .col-list .row')?.textContent.includes('参考资料'));})()`);
     eq('切项目后复用本机授权，不重复打开浏览器',opened.length,1);
-    await runPage(`(async()=>{document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();const form=document.querySelector('.cloud-connect');form.elements.providerId.value='kdocs-skill';form.elements.providerId.dispatchEvent(new Event('change'));document.querySelector('[data-cloud-logout]').click();await waitFor(()=>document.querySelector('.cloud-message')?.textContent.includes('已退出'));document.querySelector('[data-cloud-close]').click();})()`);
+
+    await runPage(`(async()=>{document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();await waitFor(()=>document.querySelector('[data-cloud-logout]'));document.querySelector('[data-cloud-logout]').click();await waitFor(()=>document.querySelector('.cloud-message')?.textContent.includes('已退出'));document.querySelector('[data-cloud-close]').click();})()`);
     eq('界面退出清除 Lit 安全存储',secure,null);
+    await runPage(`(async()=>{document.querySelector('.cloud-fav').click();await waitFor(()=>document.querySelector('[data-cloud-reconnect]'));})()`);
+    ok('登录失效时提供重新连接入口',await runPage('!!document.querySelector(".col-note.is-error")&&!!document.querySelector("[data-cloud-reconnect]")'));
+    await runPage(`document.querySelector('[data-cloud-reconnect]').click();true`);
+    await waitPage(runPage,'!!document.querySelector(".cloud-connect")');
+    await runPage('document.querySelector("[data-cloud-close]").click();true');
     for(const mount of await service.mounts()) await service.remove(mount.id);
     ipcMain.removeHandler('web:open-external');ipcMain.handle('web:open-external',()=>({ok:true}));
     ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,method)=>({value:method==='mounts'||method==='providers'?[]:true}));
+    ipcMain.removeHandler('web:open-external');ipcMain.handle('web:open-external',()=>({ok:true}));
     await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');await clearPinnedColumns(runPage);
+    // 收起云目录再回到项目根，避免把云状态留给下一段。
+    createdWin.webContents.send('workspace:opened',f.ws);
+    await waitStubbedRows(runPage);
   });
 
   await run('R1', '全局刷新只重读变化的预览', async () => {
@@ -1774,51 +1825,74 @@ async function main() {
   await run('D4', '云文件夹右键刷新，仅失效目标目录', async () => {
     const runPage=await renderer(), ws=freshDir('cloud-cache-ui');
     const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/feishu-directory.json');
-    let state={},calls={root:0,folderA:0,folderC:0};
-    const service=createDirectoryPlugins({store:{load:async()=>state,patch:async(p)=>{state={...state,...p};}},fetch:async(raw)=>{
-      const url=new URL(raw),folder=url.searchParams.get('folder_token')||'root';calls[folder]++;
-      let data=structuredClone(folder==='root'?fixture.firstPage:fixture.nestedPage);
-      if(folder==='root') data.data.files.push({token:'folderC',type:'folder',name:'其他文件夹'});
-      else data.data.files[0].name=folder==='folderA'&&calls.folderA>1?'刷新后的内容':'原始内容';
-      return new Response(JSON.stringify(data));
+    const {sseFrame}=require('./helpers.cjs');
+    const fixture=require('./fixtures/kdocs-skill.json');
+    let state={},childCalls=0,rootCalls=0;
+    const secure={token:'skill-fixture-secret',expiresAt:Date.now()+3600*1000};
+    const service=createDirectoryPlugins({kdocsCredentials:{load:async()=>secure,save:async(v)=>v,remove:async()=>{}},store:{load:async()=>state,patch:async(p)=>{state={...state,...p};}},fetch:async(raw,options)=>{
+      const url=new URL(raw),body=JSON.parse(options.body);
+      if(url.hostname==='api.wps.cn') return new Response(sseFrame(fixture.authorized));
+      if(body.tool==='get_file_info') return new Response(sseFrame(fixture.teamFolderDetails));
+      if(body.tool!=='list_files') throw new Error('unexpected tool '+body.tool);
+      if(body.args.parent_id==='teamFolderX'){rootCalls++;return new Response(sseFrame(fixture.teamPage));}
+      if(body.args.parent_id==='teamGrand') return new Response(sseFrame(fixture.teamGrandPage));
+      if(body.args.parent_id==='teamChild'){
+        childCalls++;
+        const page={code:0,data:{items:[{id:'teamDocChild',name:'子目录文档 v'+childCalls,type:'file',drive_id:'9000000001',parent_id:'teamChild',mtime:1700000118}],next_page_token:''}};
+        return new Response(sseFrame(page));
+      }
+      throw new Error('unexpected parent '+body.args.parent_id);
     }});
-    service.activate(ws);const mount=await service.connect({providerId:'feishu-drive',rootId:'root',name:'Cache',token:'fixture'});
-    await service.list(mount.id,'folderA','');await service.list(mount.id,'folderC','');
+    service.activate(ws);await service.connect({providerId:'kdocs-skill',rootId:'https://365.kdocs.cn/ent/10000001/9000000001/7000000001'});
     ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,m,a)=>invokeDirectoryPlugin(service,m,a));
-    stubList(ws,['cache.md']);createdWin.webContents.send('workspace:opened',ws);
+    stubList(ws,['cache.md']);stubRead(()=>({text:'# C',size:4}));createdWin.webContents.send('workspace:opened',ws);
     await waitPage(runPage,'document.querySelector(".col-list .nm")?.textContent==="cache.md"');
-    await runPage(`(async()=>{
+    const menu=await runPage(`(async()=>{
+      const rowAt=(col,name)=>[...document.querySelectorAll('#cols .col[data-col="'+col+'"] .col-list .row')].find(e=>e.textContent.includes(name));
+      const menuOn=(el)=>{const r=el.getBoundingClientRect();el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+20,clientY:r.y+15}));};
       await waitFor(()=>document.querySelector('.cloud-fav'));document.querySelector('.cloud-fav').click();
-      await waitFor(()=>document.querySelectorAll('.cloud-entry').length===3);
-      const folder=document.querySelector('[data-cloud-entry="0"]'),r=folder.getBoundingClientRect();
-      folder.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+20,clientY:r.y+15}));
-      return true;
+      await waitFor(()=>document.querySelectorAll('#cols .col[data-col="1"] .col-list .row').length===3);
+      menuOn(rowAt(1,'子目录'));
+      await waitFor(()=>document.querySelector('.cloud-context-menu'));
+      const label=document.querySelector('.cloud-context-menu').textContent.includes('刷新此文件夹');
+      const inside=await new Promise(r=>{const el=document.querySelector('.cloud-context-menu'),b=el.getBoundingClientRect();r(b.x>=0&&b.y>=0&&b.right<=innerWidth&&b.bottom<=innerHeight&&el.contains(document.activeElement));});
+      document.querySelector('.cloud-context-menu').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+      await waitFor(()=>!document.querySelector('.cloud-context-menu'));
+      const escaped=!document.querySelector('.cloud-context-menu')&&!!document.querySelector('#cols .col[data-col="0"]');
+      menuOn(rowAt(1,'子目录'));
+      await waitFor(()=>document.querySelector('.cloud-context-menu'));
+      document.querySelector('.cloud-context-menu button').blur();
+      [...document.querySelectorAll('.cloud-context-menu button')].find(b=>b.textContent.includes('刷新此文件夹')).click();
+      await waitFor(()=>document.querySelectorAll('.cloud-context-menu').length===0);
+      return {label,inside,escaped};
+    })()`).then((menu)=>{ok('文件夹右键提供刷新菜单',menu.label,menu);ok('菜单保持在视口内且首项可键盘操作',menu.inside,menu);ok('Esc 只关闭右键菜单',menu.escaped,menu);});
+    await waitPage(async()=>childCalls===1,'folder refresh');
+    await runPage(`(async()=>{
+      const rowAt=(col,name)=>[...document.querySelectorAll('#cols .col[data-col="'+col+'"] .col-list .row')].find(e=>e.textContent.includes(name));
+      rowAt(1,'子目录').click();
+      await waitFor(()=>rowAt(2,'子目录文档 v1'));
     })()`);
-    ok('文件夹右键提供刷新菜单',await runPage('document.querySelector(".cloud-context-menu")?.textContent.includes("刷新此文件夹")'));
-    ok('菜单保持在视口内且首项可键盘操作',await runPage('(()=>{const el=document.querySelector(".cloud-context-menu"),r=el.getBoundingClientRect();return r.x>=0&&r.y>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&el.contains(document.activeElement);})()'));
-    await runPage('document.querySelector(".cloud-context-menu button").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})); true');
-    ok('Esc 只关闭右键菜单，保留目录面板',await runPage('!document.querySelector(".cloud-context-menu") && document.querySelector(".cloud-dialog").open'));
-    await runPage(`document.querySelector('[data-cloud-entry="0"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));document.querySelector('.cloud-context-menu button').click();true`);
-    await waitPage(runPage,'document.querySelector("#toast").textContent.includes("已刷新：资料")');
-    eqJson('只请求右键目标文件夹',calls,{root:1,folderA:2,folderC:1});
-    eq('父级目录仍然展示',await runPage('document.querySelectorAll(".cloud-entry").length'),3);
-    await runPage(`document.querySelector('[data-cloud-entry="0"]').click();true`);
-    await waitPage(runPage,'document.querySelector(".cloud-entries")?.textContent.includes("刷新后的内容")');
-    eq('打开目标直接展示刚刷新的缓存',calls.folderA,2);
-    await runPage(`document.querySelector('[data-cloud-up]').click();true`);
-    await waitPage(runPage,'document.querySelectorAll(".cloud-entry").length===3');
-    await runPage('document.querySelector("#btn-refresh").click();true');
-    await waitPage(async()=>calls.root===2,'root refresh');
-    await waitPage(runPage,'!document.querySelector("#btn-refresh").disabled');
-    await service.list(mount.id,'folderC','');eq('应用级刷新同样不清其他目录缓存',calls.folderC,1);
-    await runPage('document.querySelector("[data-cloud-close]").click();document.querySelector(".cloud-fav").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));document.querySelector(".cloud-context-menu button").click();true');
-    await waitPage(async()=>calls.root===3,'shortcut refresh');
-    ok('快捷访问根目录也可单独刷新而不打开面板',await runPage('!document.querySelector(".cloud-dialog").open'));
-    await service.remove(mount.id);
+    eq('刷新后打开子目录直接使用新缓存',childCalls,1);
+    eq('父目录未因刷新子目录而重读',rootCalls,1);
+    await runPage(`(async()=>{document.querySelector('#btn-refresh').click();await waitFor(()=>[...document.querySelectorAll('#cols .col[data-col="2"] .col-list .row')].some(e=>e.textContent.includes('子目录文档 v2')));})()`);
+    await waitPage(async()=>childCalls===2,'app refresh');
+    eq('应用级刷新只重读当前栏',rootCalls,1);
+    await runPage(`(async()=>{
+      const fav=document.querySelector('.cloud-fav'),r=fav.getBoundingClientRect();
+      fav.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+20,clientY:r.y+15}));
+      await waitFor(()=>document.querySelector('.cloud-context-menu'));
+      [...document.querySelectorAll('.cloud-context-menu button')].find(b=>b.textContent.includes('刷新此目录')).click();
+      await waitFor(()=>[...document.querySelectorAll('#cols .col[data-col="2"] .col-list .row')].some(e=>e.textContent.includes('子目录文档 v3')));
+    })()`);
+    await waitPage(async()=>rootCalls===2&&childCalls===3,'mount refresh');
+    ok('快捷访问根目录可单独刷新并同步当前栏',await runPage('!!document.querySelector(".col-badge")'));
+    await runPage('document.querySelector("[data-crumb=\\"-1\\"]").click();true');
+    await waitPage(runPage,'[...document.querySelectorAll(".row:not(.fav-row)")].some(e=>e.textContent.includes("cache.md"))');
+    await service.remove((await service.mounts())[0].id);
     ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,m)=>({value:m==='mounts'||m==='providers'?[]:true}));
     await runPage('PV.cloud.setProject('+JSON.stringify(ws)+')');
   });
+
 
   await run('L1', '销毁窗格终止异步渲染资源创建', async () => {
     const f = await prepare(), runPage = await renderer();

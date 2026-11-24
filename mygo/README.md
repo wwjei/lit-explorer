@@ -16,7 +16,7 @@ cd mygo && go test ./... && go build .
 
 - `main.go`：窗口、菜单、RPC、单实例与网页子窗口。
 - `fsapi.go` / `statefile.go`：权限、读写及持久化白名单。
-- `directory_plugins.go` / `feishu_auth.go` / `kdocs_plugin.go`：云目录、缓存与授权。
+- `directory_plugins.go` / `kdocs_plugin.go`：云目录、团队入口解析、缓存与授权。
 - `product_data.go`：旧项目及兼容凭据迁移，不覆盖新数据。
 - `bridge.js`：渲染器的唯一 pv 契约。
 

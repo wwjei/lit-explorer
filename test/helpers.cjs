@@ -149,4 +149,13 @@ function linkDir(target, linkPath) {
   }
 }
 
-module.exports = { ROOT, TMP, run, ok, eq, eqJson, done, freshDir, linkDir };
+/**
+ * 官方金山工具端点以 SSE 返回：event:result 帧承载业务结果，event:finish 帧只表示结束。
+ * 夹具里存的是业务 JSON，用这个助手还原成真实报文。
+ */
+function sseFrame(data) {
+  return 'event:result\ndata:' + JSON.stringify(data) +
+    '\n\nevent:finish\ndata:{"code":0,"msg":"success","type":"finish"}\n\n';
+}
+
+module.exports = { ROOT, TMP, run, ok, eq, eqJson, done, freshDir, linkDir, sseFrame };

@@ -5,6 +5,34 @@ const protocol = require('../../src/shared/kdocs-skill.json');
 const fail = (code) => Object.assign(new Error(code), { code });
 const secret = (v) => typeof v === 'string' && v.length > 0 && v.length <= 16384 && !/[\s\x00-\x1f\x7f]/.test(v);
 const fingerprint = (token) => createHash('sha256').update(token).digest('hex');
+// 官方工具端点以 SSE 返回：event:result 帧承载业务结果，event:finish 帧只表示结束。
+// 授权交换端点返回普通 JSON。两种都接受，取第一帧非 finish 的数据。
+function decodePayload(text) {
+  const trimmed = String(text ?? '').trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('{')) {
+    try {
+      const direct = JSON.parse(trimmed);
+      if (direct && typeof direct === 'object' && !Array.isArray(direct)) return direct;
+    } catch {}
+  }
+  let event = [];
+  const flush = () => {
+    if (!event.length) return null;
+    const joined = event.join('\n');
+    event = [];
+    try {
+      const value = JSON.parse(joined);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+      return value.type === 'finish' ? null : value;
+    } catch { return null; }
+  };
+  for (const line of trimmed.split(/\r?\n/)) {
+    if (!line.trim()) { const value = flush(); if (value) return value; continue; }
+    if (line.startsWith('data:')) event.push(line.slice(5).trim());
+  }
+  return flush();
+}
 function createKdocsPlugin({ fetch: fetcher = globalThis.fetch, credentials, now = Date.now } = {}) {
   let credential = null, loaded = false, epoch = 0, mutations = Promise.resolve();
   const attempts = new Map();
@@ -46,9 +74,8 @@ function createKdocsPlugin({ fetch: fetcher = globalThis.fetch, credentials, now
         size += value.length; if (size > limit) { await reader.cancel(); throw fail('RESPONSE_TOO_LARGE'); }
         chunks.push(Buffer.from(value));
       }
-      let result;
-      try { result = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw fail('BAD_RESPONSE'); }
-      if (!result || typeof result !== 'object' || Array.isArray(result)) throw fail('BAD_RESPONSE');
+      const result = decodePayload(Buffer.concat(chunks).toString('utf8'));
+      if (!result) throw fail('BAD_RESPONSE');
       if (signal?.aborted) throw fail('SUPERSEDED');
       return result;
     } catch (err) {
@@ -108,21 +135,42 @@ function createKdocsPlugin({ fetch: fetcher = globalThis.fetch, credentials, now
     const identityNow = await identity(signal);
     if (expectedIdentity && expectedIdentity !== identityNow) throw fail('AUTH_REQUIRED');
     const token = credential.token;
-    let tool, args;
-    if (operation === 'list') {
-      tool = node.id === '@my-documents' ? 'list_my_files' : 'list_files';
-      args = { page_size: 100, ...(cursor ? { page_token: cursor } : {}), ...(tool === 'list_files' ? { parent_id: node.id, ...(node.scopeId ? { drive_id: node.scopeId } : {}) } : {}) };
-    } else if (operation === 'details' || operation === 'open') { tool = operation === 'details' ? 'get_file_info' : 'get_file_link'; args = { file_id: node.id }; }
-    else throw fail('BAD_REQUEST');
-    try {
-      const body = await post(protocol.toolEndpoint, { tool, args }, signal, token);
+    // call 只负责一次工具请求；open 解析快捷方式时会调用两次。
+    async function call(tool, args, limit = 2 * 1024 * 1024) {
+      const body = await post(protocol.toolEndpoint, { tool, args }, signal, token, limit);
       if (body.code === 400006 || body.code === 401 || body.code === 401001) throw fail('AUTH_REQUIRED');
       if (body.code === 403001) throw fail('KDOCS_PERSONAL_ONLY');
       if (body.code === 403) throw fail('FORBIDDEN');
       if (body.code === 404) throw fail('NOT_FOUND');
+      if (body.code === 400100) throw fail('NOT_FOUND');
       if (body.code === 429) throw fail('RATE_LIMITED');
       if (body.code !== 0) throw fail('PROVIDER_ERROR');
       if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) throw fail('BAD_RESPONSE');
+      return body;
+    }
+    try {
+      if (operation === 'open' && node.type === 'shortcut' && node.linkId) {
+        // 快捷方式自身不是文档：read_file 会解析出目标 file_id，再取目标文档链接。
+        let resolved = null;
+        try {
+          const read = await call('read_file', { link_id: node.linkId, enable_upload_medias: false }, 16 * 1024 * 1024);
+          const target = typeof read.data.file_id === 'string' && read.data.file_id.length <= 256 ? read.data.file_id : '';
+          if (!target) throw fail('BAD_RESPONSE');
+          resolved = await call('get_file_link', { file_id: target });
+        } catch (err) {
+          if (err.code === 'AUTH_REQUIRED' || err.code === 'SUPERSEDED') throw err;
+        }
+        if (resolved) return resolved;
+      }
+      let tool, args;
+      if (operation === 'list') {
+        tool = node.id === '@my-documents' ? 'list_my_files' : 'list_files';
+        args = { page_size: 100, ...(cursor ? { page_token: cursor } : {}), ...(tool === 'list_files' ? { parent_id: node.id, ...(node.scopeId ? { drive_id: node.scopeId } : {}) } : {}) };
+      } else if (operation === 'details') { tool = 'get_file_info'; args = node.linkId ? { link_id: node.linkId } : { file_id: node.id }; }
+      else if (operation === 'library') { tool = 'get_doclib_meta'; args = { drive_id: node.scopeId }; }
+      else if (operation === 'open') { tool = 'get_file_link'; args = { file_id: node.id }; }
+      else throw fail('BAD_REQUEST');
+      const body = await call(tool, args);
       if (operation === 'list') return { code: 0, data: { ...body.data, has_more: !!body.data.next_page_token } };
       if (operation === 'details') return { code: 0, data: { items: [body.data] } };
       return body;

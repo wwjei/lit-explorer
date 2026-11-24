@@ -1,18 +1,15 @@
 package main
 
-// 目录插件采用共享契约；认证、网络、挂载授权均由宿主管理。
+// 云目录宿主：目前只有金山云文档（Skill 协议）。目录浏览由渲染层的统一多列导航驱动。
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -22,52 +19,29 @@ import (
 )
 
 type directoryOperation struct {
-	Operation  string `json:"operation"`
-	URL        string `json:"url"`
-	Name       string `json:"name"`
-	Pagination *struct {
-		Type   string `json:"type"`
-		Offset string `json:"offset"`
-		Filter string `json:"filter"`
-	} `json:"pagination"`
-	Node    string            `json:"node"`
-	Method  string            `json:"method"`
-	Path    string            `json:"path"`
-	Query   map[string]any    `json:"query"`
-	Body    any               `json:"body"`
-	Entries string            `json:"entries"`
-	Cursor  string            `json:"cursor"`
-	HasMore string            `json:"hasMore"`
-	Fields  map[string]string `json:"fields"`
+	Operation string            `json:"operation"`
+	URL       string            `json:"url"`
+	Name      string            `json:"name"`
+	Entries   string            `json:"entries"`
+	HasMore   string            `json:"hasMore"`
+	Cursor    string            `json:"cursor"`
+	Fields    map[string]string `json:"fields"`
 }
 type directoryProvider struct {
-	Transport      string `json:"transport"`
-	Authentication *struct {
-		Type      string `json:"type"`
-		Parameter string `json:"parameter"`
-	} `json:"authentication"`
-	ErrorCodes   map[string]string   `json:"errorCodes"`
+	Transport    string              `json:"transport"`
 	DocumentLink *directoryOperation `json:"documentLink"`
 	InputHint    string              `json:"inputHint"`
+	Library      *directoryOperation `json:"library"`
 	Root         struct {
-		Kind          string            `json:"kind"`
-		DefaultID     string            `json:"defaultId"`
-		OmitDefaultID bool              `json:"omitDefaultId"`
-		DefaultType   string            `json:"defaultType"`
-		URLTypes      map[string]string `json:"urlTypes"`
+		Kind        string `json:"kind"`
+		DefaultID   string `json:"defaultId"`
+		DefaultType string `json:"defaultType"`
 	} `json:"root"`
-	Initialize *directoryOperation `json:"initialize"`
-	Success    struct {
-		Field string `json:"field"`
-		Value any    `json:"value"`
-	} `json:"success"`
 	ID            string             `json:"id"`
 	Name          string             `json:"name"`
 	Version       string             `json:"version"`
-	APIOrigin     string             `json:"apiOrigin"`
 	DocumentHosts []string           `json:"documentHosts"`
 	DirectoryType string             `json:"directoryType"`
-	AuthCodes     []int              `json:"authCodes"`
 	List          directoryOperation `json:"list"`
 	Details       directoryOperation `json:"details"`
 }
@@ -76,6 +50,7 @@ type directoryMount struct {
 	ID         string `json:"id"`
 	ProviderID string `json:"providerId"`
 	RootID     string `json:"rootId"`
+	ScopeID    string `json:"scopeId,omitempty"`
 	Name       string `json:"name"`
 }
 type directoryNode struct {
@@ -83,6 +58,7 @@ type directoryNode struct {
 	DocumentID   string `json:"documentId,omitempty"`
 	DocumentType string `json:"documentType,omitempty"`
 	ScopeID      string `json:"scopeId,omitempty"`
+	LinkID       string `json:"linkId,omitempty"`
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Type         string `json:"type"`
@@ -109,24 +85,19 @@ type directoryCache struct {
 }
 type directorySession struct {
 	kdocsIdentity string
-	credential    *feishuFlow
-	scopeID       string
 	attemptID     string
 	cursors       map[string]map[string]bool
 	mount         directoryMount
 	provider      directoryProvider
-	token         string
 	seq           int
 	ctx           context.Context
 	cancel        context.CancelFunc
 	nodes         map[string]directoryNode
 	pageVersions  map[string]uint64
 	cache         map[string]directoryCache
-	pending       int
 }
 type directoryPluginService struct {
 	kdocs         *kdocsPlugin
-	auth          *feishuAuth
 	providerOrder []string
 	connecting    map[*directorySession]bool
 	mu            sync.Mutex
@@ -138,7 +109,6 @@ type directoryPluginService struct {
 }
 
 var directoryID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
-var directoryPath = regexp.MustCompile(`^/[a-zA-Z0-9_/$:.-]+$`)
 
 func directoryText(v any, max int) string {
 	s, ok := v.(string)
@@ -170,29 +140,6 @@ func directoryGet(v any, path string) any {
 	}
 	return v
 }
-func directorySubstitute(v any, vars map[string]string) any {
-	switch x := v.(type) {
-	case string:
-		if strings.HasPrefix(x, "$") {
-			return vars[strings.TrimPrefix(x, "$")]
-		}
-		return x
-	case []any:
-		out := []any{}
-		for _, el := range x {
-			out = append(out, directorySubstitute(el, vars))
-		}
-		return out
-	case map[string]any:
-		out := map[string]any{}
-		for k, el := range x {
-			out[k] = directorySubstitute(el, vars)
-		}
-		return out
-	default:
-		return v
-	}
-}
 func directoryURL(raw string, p directoryProvider) (string, error) {
 	if directoryText(raw, 4096) == "" {
 		return "", fmt.Errorf("UNSAFE_URL")
@@ -220,8 +167,8 @@ func directoryNormalize(raw any, p directoryProvider, fields map[string]string) 
 		}
 		return directoryText(directoryGet(raw, field), max)
 	}
-	n := directoryNode{DocumentID: value("documentId", 256), DocumentType: value("documentType", 256), ScopeID: value("scopeId", 256), ID: value("id", 256), Name: value("name", 256), Type: value("type", 256), URL: value("url", 4096), ModifiedAt: value("modifiedAt", 256), Kind: "document"}
-	if !directoryRemoteID(n.ID) || n.Name == "" || !directoryRemoteID(n.Type) {
+	n := directoryNode{DocumentID: value("documentId", 256), DocumentType: value("documentType", 256), ScopeID: value("scopeId", 256), LinkID: value("linkId", 256), ID: value("id", 256), Name: value("name", 256), Type: value("type", 256), URL: value("url", 4096), ModifiedAt: value("modifiedAt", 256), Kind: "document"}
+	if !directoryRemoteID(n.ID) || n.Name == "" || !directoryRemoteID(n.Type) || (n.LinkID != "" && !directoryRemoteID(n.LinkID)) {
 		return n, fmt.Errorf("BAD_RESPONSE")
 	}
 	if field, ok := fields["hasChildren"]; ok {
@@ -243,7 +190,6 @@ func directoryNormalize(raw any, p directoryProvider, fields map[string]string) 
 }
 func newDirectoryPlugins() *directoryPluginService {
 	s := &directoryPluginService{connecting: map[*directorySession]bool{}, providers: map[string]directoryProvider{}, sessions: map[string]*directorySession{}, client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("REDIRECT_DENIED") }}}
-	s.auth = newFeishuAuth(s.client)
 	dir, _ := appPathUserData()
 	file := ""
 	if dir != "" {
@@ -262,53 +208,15 @@ func newDirectoryPlugins() *directoryPluginService {
 		return s
 	}
 	for _, p := range catalog.Providers {
-		if p.Transport == "kdocs-skill" {
-			if p.ID == "kdocs-skill" && p.Root.Kind == "directory" && p.List.Operation == "list" && p.Details.Operation == "details" && p.DocumentLink != nil && p.DocumentLink.Operation == "open" && len(p.DocumentHosts) > 0 {
-				s.providers[p.ID] = p
-				s.providerOrder = append(s.providerOrder, p.ID)
-			}
+		if p.Transport != "kdocs-skill" || p.ID != "kdocs-skill" || p.Root.Kind != "directory" || p.List.Operation != "list" || p.Details.Operation != "details" || p.DocumentLink == nil || p.DocumentLink.Operation != "open" || (p.Library != nil && p.Library.Operation != "library") || len(p.DocumentHosts) == 0 {
 			continue
 		}
-		origin, err := url.Parse(p.APIOrigin)
-		if err != nil || origin.Scheme != "https" || origin.User != nil || origin.Host == "" || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" || !directoryID.MatchString(p.ID) || len(p.DocumentHosts) == 0 || p.Success.Field == "" || p.Root.Kind != "directory" {
-			continue
-		}
-		valid := true
-		operations := []directoryOperation{p.List}
-		if p.Details.Method != "" {
-			operations = append(operations, p.Details)
-		} else if p.DocumentLink == nil {
-			valid = false
-		}
-		if p.Initialize != nil {
-			operations = append(operations, *p.Initialize)
-		}
-		for _, op := range operations {
-			if (op.Method != "GET" && op.Method != "POST") || (strings.HasPrefix(op.Path, "//") || strings.Contains(op.Path, "/../") || !directoryPath.MatchString(op.Path)) || op.Entries == "" || len(op.Fields) == 0 {
-				valid = false
-			}
-		}
-		if p.DocumentLink != nil {
-			op := p.DocumentLink
-			if (op.Method != "GET" && op.Method != "POST") || strings.HasPrefix(op.Path, "//") || strings.Contains(op.Path, "/../") || !directoryPath.MatchString(op.Path) || op.URL == "" {
-				valid = false
-			}
-		}
-		if p.Authentication != nil && (p.Authentication.Type != "query" || p.Authentication.Parameter != "access_token") {
-			valid = false
-		}
-		if p.List.Pagination != nil && p.List.Pagination.Type != "offset-filter" {
-			valid = false
-		}
-		if valid {
-			s.providers[p.ID] = p
-			s.providerOrder = append(s.providerOrder, p.ID)
-		}
+		s.providers[p.ID] = p
+		s.providerOrder = append(s.providerOrder, p.ID)
 	}
 	return s
 }
 func (s *directoryPluginService) activate(root string) {
-	s.auth.clear()
 	s.kdocs.clear()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -362,156 +270,27 @@ func (s *directoryPluginService) mounts() []map[string]any {
 	out := []map[string]any{}
 	for _, m := range s.savedLocked() {
 		_, connected := s.sessions[m.ID]
-		out = append(out, map[string]any{"id": m.ID, "providerId": m.ProviderID, "rootId": m.RootID, "name": m.Name, "rootKind": s.providers[m.ProviderID].Root.Kind, "connected": connected})
+		out = append(out, map[string]any{"id": m.ID, "providerId": m.ProviderID, "rootId": m.RootID, "scopeId": m.ScopeID, "name": m.Name, "rootKind": s.providers[m.ProviderID].Root.Kind, "connected": connected})
 	}
 	return out
 }
-func (s *directoryPluginService) request(session *directorySession, op directoryOperation, node directoryNode, cursor string) (output map[string]any, failure error) {
-	defer func() {
-		if failure != nil && failure.Error() == "AUTH_REQUIRED" {
-			s.mu.Lock()
-			if s.sessions[session.mount.ID] == session {
-				session.cancel()
-				delete(s.sessions, session.mount.ID)
-			}
-			s.mu.Unlock()
-		}
-	}()
+func (s *directoryPluginService) request(session *directorySession, op directoryOperation, node directoryNode, cursor string) (map[string]any, error) {
 	s.mu.Lock()
-	if session.seq != s.seq || session.ctx.Err() != nil {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("SUPERSEDED")
-	}
-	if session.pending >= 4 {
-		s.mu.Unlock()
-		return nil, fmt.Errorf("BUSY")
-	}
-	session.pending++
+	stale := session.seq != s.seq || session.ctx.Err() != nil
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); session.pending--; s.mu.Unlock() }()
-	if session.provider.Transport == "kdocs-skill" {
-		return s.kdocs.invoke(session.ctx, op.Operation, node, cursor, session.kdocsIdentity)
-	}
-	space := node.ScopeID
-	if space == "" {
-		space = session.scopeID
-	}
-	docID, docType := node.DocumentID, node.DocumentType
-	if docID == "" {
-		docID = node.ID
-	}
-	if docType == "" {
-		docType = node.Type
-	}
-	parentID := node.ID
-	if session.provider.Root.OmitDefaultID && node.ID == session.provider.Root.DefaultID {
-		parentID = ""
-	}
-	offset, filter := "", ""
-	if session.provider.List.Pagination != nil && cursor != "" {
-		var page struct {
-			Offset int64  `json:"offset"`
-			Filter string `json:"filter"`
-		}
-		if json.Unmarshal([]byte(cursor), &page) != nil {
-			return nil, fmt.Errorf("BAD_REQUEST")
-		}
-		offset = fmt.Sprint(page.Offset)
-		filter = page.Filter
-	}
-	vars := map[string]string{"parentId": parentID, "offset": offset, "filter": filter, "nodeId": node.ID, "nodeType": node.Type, "cursor": cursor, "scopeId": space, "documentId": docID, "documentType": docType}
-	path := op.Path
-	for key, value := range vars {
-		path = strings.ReplaceAll(path, "$"+key, url.PathEscape(value))
-	}
-	target, _ := url.Parse(session.provider.APIOrigin + path)
-	query := target.Query()
-	for key, value := range op.Query {
-		v := directorySubstitute(value, vars)
-		if v != "" {
-			query.Set(key, fmt.Sprint(v))
-		}
-	}
-
-	var body io.Reader
-	if op.Body != nil {
-		data, _ := json.Marshal(directorySubstitute(op.Body, vars))
-		body = bytes.NewReader(data)
-	}
-	ctx, cancel := context.WithTimeout(session.ctx, 15*time.Second)
-	defer cancel()
-	token := session.token
-	var err error
-	if session.credential != nil {
-		token, err = s.auth.token(session.credential, session.ctx)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if session.provider.Authentication != nil {
-		query.Set(session.provider.Authentication.Parameter, token)
-	}
-	target.RawQuery = query.Encode()
-	req, err := http.NewRequestWithContext(ctx, op.Method, target.String(), body)
-	if err != nil {
-		return nil, fmt.Errorf("BAD_REQUEST")
-	}
-	if session.provider.Authentication == nil {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
-	if err != nil {
-		if session.ctx.Err() != nil {
-			return nil, fmt.Errorf("SUPERSEDED")
-		}
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("TIMEOUT")
-		}
-		return nil, fmt.Errorf("NETWORK")
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case 401:
-		return nil, fmt.Errorf("AUTH_REQUIRED")
-	case 403:
-		return nil, fmt.Errorf("FORBIDDEN")
-	case 404:
-		return nil, fmt.Errorf("NOT_FOUND")
-	case 429:
-		return nil, fmt.Errorf("RATE_LIMITED")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("NETWORK")
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024+1))
-	if err != nil {
-		return nil, fmt.Errorf("NETWORK")
-	}
-	if len(data) > 2*1024*1024 {
-		return nil, fmt.Errorf("RESPONSE_TOO_LARGE")
-	}
-	var result map[string]any
-	if json.Unmarshal(data, &result) != nil {
-		return nil, fmt.Errorf("BAD_RESPONSE")
-	}
-	code := directoryGet(result, session.provider.Success.Field)
-	for _, auth := range session.provider.AuthCodes {
-		if reflect.DeepEqual(code, float64(auth)) {
-			return nil, fmt.Errorf("AUTH_REQUIRED")
-		}
-	}
-	if mapped := session.provider.ErrorCodes[fmt.Sprint(code)]; mapped != "" {
-		return nil, fmt.Errorf("%s", mapped)
-	}
-	if !reflect.DeepEqual(code, session.provider.Success.Value) {
-		return nil, fmt.Errorf("PROVIDER_ERROR")
-	}
-
-	if session.ctx.Err() != nil {
+	if stale {
 		return nil, fmt.Errorf("SUPERSEDED")
 	}
-	return result, nil
+	body, err := s.kdocs.invoke(session.ctx, op.Operation, node, cursor, session.kdocsIdentity)
+	if err != nil && err.Error() == "AUTH_REQUIRED" {
+		s.mu.Lock()
+		if s.sessions[session.mount.ID] == session {
+			session.cancel()
+			delete(s.sessions, session.mount.ID)
+		}
+		s.mu.Unlock()
+	}
+	return body, err
 }
 func (s *directoryPluginService) getNode(mountID, nodeID string) (*directorySession, directoryNode, error) {
 	s.mu.Lock()
@@ -576,26 +355,11 @@ func (s *directoryPluginService) page(session *directorySession, nodeID, cursor 
 		entries = append(entries, n)
 	}
 	next := ""
-	if spec := session.provider.List.Pagination; spec != nil {
-		offset, ok := directoryGet(result, spec.Offset).(float64)
-		filter := directoryText(directoryGet(result, spec.Filter), 32)
-		if !ok || offset < -1 || offset > 9007199254740991 || offset != float64(int64(offset)) || (offset != -1 && filter != "folder" && filter != "file") {
+	more, _ := directoryGet(result, session.provider.List.HasMore).(bool)
+	if more {
+		next = directoryText(directoryGet(result, session.provider.List.Cursor), 2048)
+		if next == "" {
 			return empty, fmt.Errorf("BAD_RESPONSE")
-		}
-		if offset != -1 {
-			encoded, _ := json.Marshal(struct {
-				Offset int64  `json:"offset"`
-				Filter string `json:"filter"`
-			}{int64(offset), filter})
-			next = string(encoded)
-		}
-	} else {
-		more, _ := directoryGet(result, session.provider.List.HasMore).(bool)
-		if more {
-			next = directoryText(directoryGet(result, session.provider.List.Cursor), 2048)
-			if next == "" {
-				return empty, fmt.Errorf("BAD_RESPONSE")
-			}
 		}
 	}
 	if next != "" && next == cursor {
@@ -630,43 +394,67 @@ func (s *directoryPluginService) page(session *directorySession, nodeID, cursor 
 	session.cache[cacheKey] = directoryCache{page, time.Now().Add(directoryCacheTTL)}
 	return page, nil
 }
-func directoryRootConfig(provider directoryProvider, raw string) (string, string, error) {
-	root, typeID := raw, provider.Root.DefaultType
-	if root == "" {
-		root = provider.Root.DefaultID
+
+// kdocsRootRef 描述用户给出的挂载入口：文件夹 ID、分享链接 ID 或团队文档库盘 ID。
+type kdocsRootRef struct {
+	FileID  string
+	LinkID  string
+	ScopeID string
+}
+
+// parseKdocsRoot 接受空值（我的文档）、文件夹 ID、365 团队文档库链接与金山分享链接。
+// URL 中的数字 ID 与接口真实 ID 可能不同，由后续 get_file_info 解析后采用。
+func parseKdocsRoot(p directoryProvider, raw string) (kdocsRootRef, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return kdocsRootRef{FileID: p.Root.DefaultID}, nil
 	}
 	if strings.HasPrefix(strings.ToLower(raw), "https:") {
-		safe, err := directoryURL(raw, provider)
+		if _, err := directoryURL(raw, p); err != nil {
+			return kdocsRootRef{}, err
+		}
+		u, err := url.Parse(raw)
 		if err != nil {
-			return "", "", err
+			return kdocsRootRef{}, fmt.Errorf("BAD_REQUEST")
 		}
-		u, _ := url.Parse(safe)
-		path := strings.Trim(u.EscapedPath(), "/")
-		found := false
-		for prefix, kind := range provider.Root.URLTypes {
-			if strings.HasPrefix(path, prefix+"/") {
-				root, err = url.PathUnescape(strings.TrimPrefix(path, prefix+"/"))
-				if err != nil {
-					return "", "", fmt.Errorf("BAD_REQUEST")
-				}
-				typeID = kind
-				found = true
-				break
+		segments := []string{}
+		for _, part := range strings.Split(strings.Trim(u.Path, "/"), "/") {
+			decoded, err := url.PathUnescape(part)
+			if err != nil || decoded == "" {
+				return kdocsRootRef{}, fmt.Errorf("BAD_REQUEST")
 			}
+			segments = append(segments, decoded)
 		}
-		if !found {
-			return "", "", fmt.Errorf("BAD_REQUEST")
+		// https://365.kdocs.cn/ent/<company>/<drive>/<folder>
+		if len(segments) >= 3 && segments[0] == "ent" {
+			drive, folder := segments[2], "0"
+			if len(segments) >= 4 {
+				folder = segments[3]
+			}
+			if !directoryRemoteID(drive) || !directoryRemoteID(folder) {
+				return kdocsRootRef{}, fmt.Errorf("BAD_REQUEST")
+			}
+			return kdocsRootRef{FileID: folder, ScopeID: drive}, nil
 		}
+		// https://www.kdocs.cn/l/<link_id>：分享链接，交给 get_file_info 解析实体。
+		if len(segments) >= 2 && segments[0] == "l" {
+			if !directoryRemoteID(segments[1]) {
+				return kdocsRootRef{}, fmt.Errorf("BAD_REQUEST")
+			}
+			return kdocsRootRef{FileID: segments[1], LinkID: segments[1]}, nil
+		}
+		return kdocsRootRef{}, fmt.Errorf("KDOCS_LINK_UNSUPPORTED")
 	}
-	if !directoryRemoteID(root) || !directoryRemoteID(typeID) {
-		return "", "", fmt.Errorf("BAD_REQUEST")
+	if !directoryRemoteID(raw) {
+		return kdocsRootRef{}, fmt.Errorf("BAD_REQUEST")
 	}
-	return root, typeID, nil
+	return kdocsRootRef{FileID: raw}, nil
 }
+
 func (s *directoryPluginService) connect(input map[string]any) (any, error) {
-	return s.connectWithCredential(input, nil, nil)
+	return s.connectWithSeq(input, nil)
 }
-func (s *directoryPluginService) connectWithCredential(input map[string]any, credential *feishuFlow, expectedSeq *int) (any, error) {
+func (s *directoryPluginService) connectWithSeq(input map[string]any, expectedSeq *int) (any, error) {
 	s.mu.Lock()
 	seq := s.seq
 	if expectedSeq != nil && seq != *expectedSeq {
@@ -693,20 +481,24 @@ func (s *directoryPluginService) connectWithCredential(input map[string]any, cre
 	}
 	p, exists := s.providers[m.ProviderID]
 	s.mu.Unlock()
-	if exists && mountID == "" {
-		root, rootType, err := directoryRootConfig(p, m.RootID)
+	if !exists {
+		return nil, fmt.Errorf("BAD_REQUEST")
+	}
+	rootLink := ""
+	if mountID == "" {
+		ref, err := parseKdocsRoot(p, m.RootID)
 		if err != nil {
 			return nil, err
 		}
-		m.RootID = root
-		m.RootType = rootType
+		m.RootID, m.RootType, rootLink = ref.FileID, p.Root.DefaultType, ref.LinkID
+		if ref.ScopeID != "" {
+			m.ScopeID = ref.ScopeID
+		}
+		if scope := directoryText(input["scopeId"], 256); scope != "" {
+			m.ScopeID = scope
+		}
 	}
-	token := directoryText(input["token"], 4096)
-	authID := directoryText(input["authId"], 4096)
-	if !exists || !directoryRemoteID(m.RootID) || (p.Transport != "kdocs-skill" && authID == "" && credential == nil && (token == "" || strings.ContainsAny(token, " \t\r\n"))) || (authID != "" && (p.APIOrigin != "https://open.feishu.cn" || !strings.HasPrefix(p.ID, "feishu-"))) {
-		return nil, fmt.Errorf("BAD_REQUEST")
-	}
-	if p.Transport == "kdocs-skill" && (token != "" || authID != "") {
+	if !directoryRemoteID(m.RootID) {
 		return nil, fmt.Errorf("BAD_REQUEST")
 	}
 	if m.ID == "" {
@@ -724,73 +516,63 @@ func (s *directoryPluginService) connectWithCredential(input map[string]any, cre
 	if rootType == "" {
 		rootType = p.Root.DefaultType
 	}
-	root := directoryNode{ID: m.RootID, Name: m.Name, Type: rootType, Kind: p.Root.Kind}
-	session := &directorySession{credential: credential, attemptID: directoryText(input["attemptId"], 128), cursors: map[string]map[string]bool{}, mount: m, provider: p, token: token, seq: seq, ctx: ctx, cancel: cancel, nodes: map[string]directoryNode{root.ID: root}, cache: map[string]directoryCache{}}
-	if authID != "" {
-		var err error
-		session.credential, err = s.auth.take(authID)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-	}
+	root := directoryNode{ID: m.RootID, Name: m.Name, Type: rootType, Kind: p.Root.Kind, ScopeID: m.ScopeID, LinkID: rootLink}
+	session := &directorySession{attemptID: directoryText(input["attemptId"], 128), cursors: map[string]map[string]bool{}, mount: m, provider: p, seq: seq, ctx: ctx, cancel: cancel, nodes: map[string]directoryNode{root.ID: root}, cache: map[string]directoryCache{}}
 	s.mu.Lock()
 	s.connecting[session] = true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.connecting, session); s.mu.Unlock() }()
-	if p.Transport == "kdocs-skill" {
-		identity, err := s.kdocs.identity(ctx)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-		session.kdocsIdentity = identity
-		if root.ID != p.Root.DefaultID {
-			body, err := s.request(session, p.Details, root, "")
-			if err != nil {
-				cancel()
-				return nil, err
-			}
-			items, ok := directoryGet(body, p.Details.Entries).([]any)
-			if !ok || len(items) != 1 {
-				cancel()
-				return nil, fmt.Errorf("BAD_RESPONSE")
-			}
-			resolved, err := directoryNormalize(items[0], p, p.Details.Fields)
-			if err != nil {
-				cancel()
-				return nil, err
-			}
-			if resolved.ID != root.ID || resolved.Kind != "directory" {
-				cancel()
-				return nil, fmt.Errorf("BAD_REQUEST")
-			}
-			root = resolved
-			root.Name = m.Name
-			session.nodes[root.ID] = root
-		}
+	identity, err := s.kdocs.identity(ctx)
+	if err != nil {
+		cancel()
+		return nil, err
 	}
-	if p.Initialize != nil {
-		body, err := s.request(session, *p.Initialize, root, "")
+	session.kdocsIdentity = identity
+	if root.ID == "0" {
+		// 团队文档库根：没有文件夹实体，用盘 ID 直接列根目录。
+		if p.Library != nil {
+			if body, err := s.request(session, *p.Library, root, ""); err == nil {
+				if name := directoryText(directoryGet(directoryGet(body, "data"), "drive.name"), 256); name != "" && (m.Name == "" || m.Name == "云文档") {
+					m.Name, root.Name = name, name
+				}
+			}
+		}
+		session.nodes[root.ID] = root
+	} else if root.ID != p.Root.DefaultID {
+		body, err := s.request(session, p.Details, root, "")
 		if err != nil {
 			cancel()
 			return nil, err
 		}
-		resolved, err := directoryNormalize(directoryGet(body, p.Initialize.Node), p, p.Initialize.Fields)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-		if resolved.ID != root.ID {
+		items, ok := directoryGet(body, p.Details.Entries).([]any)
+		if !ok || len(items) != 1 {
 			cancel()
 			return nil, fmt.Errorf("BAD_RESPONSE")
 		}
+		resolved, err := directoryNormalize(items[0], p, p.Details.Fields)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		if resolved.Kind != "directory" {
+			cancel()
+			return nil, fmt.Errorf("KDOCS_FOLDER_ONLY")
+		}
+		if resolved.ScopeID == "" {
+			resolved.ScopeID = m.ScopeID
+		}
+		// 链接里的数字 ID 与接口真实 ID 可能不同，采用解析后的实体。
+		delete(session.nodes, root.ID)
 		root = resolved
-		root.Kind = p.Root.Kind
-		root.Name = m.Name
+		if m.Name != "" && m.Name != "云文档" {
+			root.Name = m.Name
+		} else {
+			m.Name, root.Name = resolved.Name, resolved.Name
+		}
+		m.RootID, m.ScopeID = root.ID, root.ScopeID
 		session.nodes[root.ID] = root
-		session.scopeID = root.ScopeID
 	}
+	session.mount = m
 	if _, err := s.page(session, root.ID, "", false); err != nil {
 		cancel()
 		return nil, err
@@ -825,74 +607,29 @@ func (s *directoryPluginService) connectWithCredential(input map[string]any, cre
 		old.cancel()
 	}
 	s.sessions[m.ID] = session
-	return map[string]any{"id": m.ID, "providerId": m.ProviderID, "rootId": m.RootID, "name": m.Name, "rootKind": p.Root.Kind, "connected": true}, nil
-}
-func (s *directoryPluginService) documentDetails(session *directorySession, node directoryNode) (directoryNode, error) {
-	result, err := s.request(session, session.provider.Details, node, "")
-	if err != nil {
-		return node, err
-	}
-	entries, ok := directoryGet(result, session.provider.Details.Entries).([]any)
-	if !ok || len(entries) == 0 {
-		return node, fmt.Errorf("FORBIDDEN")
-	}
-	detail, err := directoryNormalize(entries[0], session.provider, session.provider.Details.Fields)
-	if err != nil {
-		return node, err
-	}
-	docID, docType := node.DocumentID, node.DocumentType
-	if docID == "" {
-		docID = node.ID
-	}
-	if docType == "" {
-		docType = node.Type
-	}
-	if detail.ID != docID || detail.Type != docType {
-		return node, fmt.Errorf("BAD_RESPONSE")
-	}
-	node.Name = detail.Name
-	node.URL = detail.URL
-	node.ModifiedAt = detail.ModifiedAt
-	return node, nil
+	return map[string]any{"id": m.ID, "providerId": m.ProviderID, "rootId": m.RootID, "scopeId": m.ScopeID, "name": m.Name, "rootKind": p.Root.Kind, "connected": true}, nil
 }
 func (s *directoryPluginService) details(mountID, nodeID string) (directoryNode, error) {
 	session, node, err := s.getNode(mountID, nodeID)
 	if err != nil {
 		return node, err
 	}
-	if session.provider.Transport == "kdocs-skill" && node.ID != session.provider.Root.DefaultID {
-		body, err := s.request(session, session.provider.Details, node, "")
-		if err != nil {
-			return node, err
-		}
-		items, ok := directoryGet(body, session.provider.Details.Entries).([]any)
-		if !ok || len(items) != 1 {
-			return node, fmt.Errorf("BAD_RESPONSE")
-		}
-		detail, err := directoryNormalize(items[0], session.provider, session.provider.Details.Fields)
-		if err != nil {
-			return node, err
-		}
-		if detail.ID != node.ID || detail.Kind != node.Kind {
-			return node, fmt.Errorf("BAD_RESPONSE")
-		}
-		return detail, nil
-	}
-	if node.Kind != "directory" && session.provider.Details.Method != "" {
-		return s.documentDetails(session, node)
-	}
-	if session.provider.Initialize == nil || node.Kind != "directory" {
+	if node.ID == session.provider.Root.DefaultID || node.ID == "0" {
 		return node, nil
 	}
-	result, err := s.request(session, *session.provider.Initialize, node, "")
+	body, err := s.request(session, session.provider.Details, node, "")
 	if err != nil {
 		return node, err
 	}
-	detail, err := directoryNormalize(directoryGet(result, session.provider.Initialize.Node), session.provider, session.provider.Initialize.Fields)
+	items, ok := directoryGet(body, session.provider.Details.Entries).([]any)
+	if !ok || len(items) != 1 {
+		return node, fmt.Errorf("BAD_RESPONSE")
+	}
+	detail, err := directoryNormalize(items[0], session.provider, session.provider.Details.Fields)
 	if err != nil {
 		return node, err
 	}
-	if detail.ID != node.ID {
+	if detail.ID != node.ID || detail.Kind != node.Kind {
 		return node, fmt.Errorf("BAD_RESPONSE")
 	}
 	return detail, nil
@@ -905,34 +642,40 @@ func (s *directoryPluginService) open(mountID, nodeID string) (any, error) {
 	if node.Kind != "document" && node.DocumentID == "" {
 		return nil, fmt.Errorf("BAD_REQUEST")
 	}
-	if op := session.provider.DocumentLink; op != nil {
-		body, err := s.request(session, *op, node, "")
-		if err != nil {
-			return nil, err
-		}
-		raw := directoryText(directoryGet(body, op.URL), 4096)
-		if raw == "" {
-			return nil, fmt.Errorf("LINK_UNAVAILABLE")
-		}
-		target, err := directoryURL(raw, session.provider)
-		if err != nil {
-			return nil, err
-		}
-		name := directoryText(directoryGet(body, op.Name), 256)
-		if name == "" {
-			name = node.Name
-		}
-		return map[string]any{"name": name, "url": target}, nil
+	op := session.provider.DocumentLink
+	if op == nil {
+		return nil, fmt.Errorf("LINK_UNAVAILABLE")
 	}
-	detail, err := s.documentDetails(session, node)
+	body, err := s.request(session, *op, node, "")
 	if err != nil {
 		return nil, err
 	}
-	target, err := directoryURL(detail.URL, session.provider)
+	raw := directoryText(directoryGet(body, op.URL), 4096)
+	if raw == "" {
+		return nil, fmt.Errorf("LINK_UNAVAILABLE")
+	}
+	target, err := directoryURL(raw, session.provider)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"name": detail.Name, "url": target}, nil
+	name := directoryText(directoryGet(body, op.Name), 256)
+	if name == "" {
+		name = node.Name
+	}
+	result := map[string]any{"name": name, "url": target}
+	// 快捷方式的 Wiki 用实际文档的 link_id；解析失败时才用快捷方式自身的。
+	if node.Type == "shortcut" {
+		linkID := directoryText(directoryGet(body, "data.link_id"), 256)
+		if linkID == "" {
+			linkID = node.LinkID
+		}
+		if linkID != "" {
+			if wiki, err := directoryURL("https://www.kdocs.cn/wiki/l/0l"+linkID, session.provider); err == nil {
+				result["wikiUrl"] = wiki
+			}
+		}
+	}
+	return result, nil
 }
 func (s *directoryPluginService) pin(mountID, nodeID string) (any, error) {
 	source, node, err := s.getNode(mountID, nodeID)
@@ -948,14 +691,14 @@ func (s *directoryPluginService) pin(mountID, nodeID string) (any, error) {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("SUPERSEDED")
 	}
-	input := map[string]any{"providerId": source.provider.ID, "rootId": node.ID, "name": node.Name, "token": source.token}
+	input := map[string]any{"providerId": source.provider.ID, "rootId": node.ID, "scopeId": node.ScopeID, "name": node.Name}
 	for _, m := range s.savedLocked() {
 		if m.ProviderID == source.provider.ID && m.RootID == node.ID {
 			input["id"] = m.ID
 		}
 	}
 	s.mu.Unlock()
-	return s.connectWithCredential(input, source.credential, &seq)
+	return s.connectWithSeq(input, &seq)
 }
 func (s *directoryPluginService) remove(id string) {
 	s.mu.Lock()
@@ -990,13 +733,12 @@ func (a *App) DirectoryCall(method string, args map[string]any) map[string]any {
 		list := []map[string]any{}
 		for _, providerID := range s.providerOrder {
 			p := s.providers[providerID]
-			list = append(list, map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "rootKind": p.Root.Kind, "defaultRootId": p.Root.DefaultID, "browserAuth": strings.HasPrefix(p.ID, "feishu-"), "kdocsAuth": p.Transport == "kdocs-skill", "inputHint": p.InputHint, "apiVersion": 1})
+			list = append(list, map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "rootKind": p.Root.Kind, "defaultRootId": p.Root.DefaultID, "kdocsAuth": true, "inputHint": p.InputHint, "apiVersion": 1})
 		}
 		value = list
 	case "mounts":
 		value = s.mounts()
 	case "cancel":
-		s.auth.cancelFlow(directoryText(args["attemptId"], 4096))
 		s.kdocs.cancel(directoryText(args["attemptId"], 128))
 		s.mu.Lock()
 		for session := range s.connecting {
@@ -1049,27 +791,6 @@ func (a *App) DirectoryCall(method string, args map[string]any) map[string]any {
 		}
 		s.mu.Unlock()
 		value, err = s.kdocs.logout()
-	case "authStart":
-		s.mu.Lock()
-		hasRoot := s.root != ""
-		seq := s.seq
-		s.mu.Unlock()
-		if !hasRoot {
-			err = fmt.Errorf("NO_WORKSPACE")
-		} else {
-			value, err = s.auth.start(args)
-			s.mu.Lock()
-			stale := seq != s.seq
-			s.mu.Unlock()
-			if stale {
-				s.auth.cancelFlow(directoryText(args["attemptId"], 4096))
-				s.kdocs.cancel(directoryText(args["attemptId"], 128))
-				value = nil
-				err = fmt.Errorf("SUPERSEDED")
-			}
-		}
-	case "authPoll":
-		value, err = s.auth.poll(directoryText(args["authId"], 4096))
 	case "connect":
 		value, err = s.connect(args)
 	case "list":
