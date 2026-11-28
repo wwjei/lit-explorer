@@ -21,7 +21,7 @@
 **底账**（2026-10-19，第一次成功跑成 `npm audit` 的结果。上一轮审查那次因
 `registry.npmjs.org` DNS 失败没跑成，所以这个盲区一直没被看见）：
 
-`npm audit` 报 11 项 moderate。8 项在构建工具链里（`electron-builder` → `global-agent`
+`npm audit` 报 11 项 moderate。8 项在当时的构建工具链里（已移除的 `electron-builder` → `global-agent`
 → `roarr` → `sprintf-js` 那条），不随程序分发，不在这里记。**3 项会进安装包：**
 
 | 包 | 影响范围 | 公告 |
@@ -50,7 +50,7 @@
 
 ---
 
-## 2026-10-24 补记：Electron 已计入「随包分发」
+## 2026-10-24 补记：Electron 曾计入「随包分发」（已被取代：Electron 现仅用于测试，不随产品分发）
 
 `audit-report.mjs` 之前只把 esbuild 的输入当「会进安装包」，Electron 虽由
 electron-builder 原样分发，却一直落在「仅构建期」里。现在 `electron` 被显式计入

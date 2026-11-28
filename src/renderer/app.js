@@ -862,7 +862,7 @@
       if (!navigationCurrent(transaction)) return;
       const col = state.cols[i - 1];
       if (!col || col.state !== 'ready' || !col.entries) break;
-      const node = col.entries.find((e) => e.isDir && PV.projects.samePath(e.path, levels[i]));
+      const node = col.entries.find((e) => e.isDir && PV.paths.same(e.path, levels[i]));
       if (!node) break;
       await selectNode(node, i - 1, { scroll: false, transaction });
     }
@@ -872,7 +872,7 @@
       const col = state.cols[ci];
       let restored = false;
       if (col && col.state === 'ready' && col.entries) {
-        const node = col.entries.find((e) => !e.isDir && PV.projects.samePath(e.path, nav.sel));
+        const node = col.entries.find((e) => !e.isDir && PV.paths.same(e.path, nav.sel));
         if (node) {
           // 恢复选中不等于用户点了文件：临时预览列关着就别强行展开
           await selectNode(node, ci, { scroll: false, transaction });
@@ -902,7 +902,7 @@
   /* ---- 项目切换 / 新开项目 ---- */
   async function switchProject(path) {
     if (!path) return;
-    if (state.root && PV.projects.samePath(path, state.root)) return;
+    if (state.root && PV.paths.same(path, state.root)) return;
     const res = await pv.openRoot(path);
     if (res && res.error) {
       // 后一次切换已经开始了：这次被取消是正常现象，不用打扰用户
@@ -1509,7 +1509,7 @@
     const dir = await pv.getSampleRoot();
     if (!dir) return;
     // 示例项目已经在列表里时，满了也允许切过去
-    const known = PV.projects.list().some((p) => PV.projects.samePath(p.path, dir));
+    const known = PV.projects.list().some((p) => PV.paths.same(p.path, dir));
     if (!known && PV.projects.isFull()) { PV.projects.warnFull(); return; }
     const res = await pv.openRoot(dir);
     // 主进程只接受它自己给过的目录；真被拒了要说一声，别让按钮看起来没反应

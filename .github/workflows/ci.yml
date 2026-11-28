@@ -20,6 +20,42 @@ permissions:
   contents: read
 
 jobs:
+  static:
+    name: 静态检查
+    # 这些检查与平台无关：放在便宜的 Linux 上先失败，不占 Windows 机器。
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 文档索引与链接
+        # 新文档没进 AGENTS.md / CODEMAP.md，或者改名后留下死链、写了不存在的 npm 脚本，都在这里失败。
+        run: npm run check:docs
+      - name: window.pv 桥接契约
+        # bridge.js、渲染层用到的 pv 方法与测试桩必须和 src/shared/bridge-contract.json 一致；
+        # Go 一侧由 go test（TestBridge*）核对。
+        run: npm run check:bridge
+      - name: 构建前端资源
+        # go vet 要编译 go:embed 的 mygo/frontend
+        run: npm run build && node mygo/stage-frontend.mjs
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: mygo/go.mod
+          cache-dependency-path: mygo/go.sum
+      - name: gofmt
+        working-directory: mygo
+        run: test -z "$(gofmt -l .)"
+      - name: go vet（Linux / Windows / macOS）
+        working-directory: mygo
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+          GOOS=darwin CGO_ENABLED=0 go vet ./...
+
   test:
     name: 测试
     runs-on: windows-latest
@@ -38,11 +74,6 @@ jobs:
         # npm ci 同时校验 package.json 与 package-lock.json 是否同步，不一致直接失败。
         # 手工搬动依赖而忘了同步锁文件是这个项目出过三次的事故，别再绕过这一步。
         run: npm ci
-
-      - name: 文档索引与链接
-        # 新文档没进 AGENTS.md / CODEMAP.md，或者改名后留下死链，都在这里失败。
-        # 只读 .md，不依赖构建产物。
-        run: npm run check:docs
 
       - name: 构建渲染进程产物
         # 集成测试跑的是真实构建产物（src/renderer/vendor/），不先构建会测到空文件

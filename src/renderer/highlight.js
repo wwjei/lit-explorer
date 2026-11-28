@@ -84,7 +84,7 @@
   }
 
   function fmtSize(bytes) {
-    const units = ['B', 'KB', 'MB', 'GB'];
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     let n = Number(bytes) || 0;
     let i = 0;
     while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
@@ -194,8 +194,6 @@
   }
 
   /* ============================ 渲染 ============================ */
-  const stats = { last: null };
-
   function tokenHtml(token) {
     const style = token.htmlStyle;
     let attr = '';
@@ -383,17 +381,11 @@
 
       const mine = ++jobId;
       try {
-        const t = performance.now();
         const res = await tokenize(headText, lang);
         if (destroyed || mine !== jobId) return; // 已经切到别的文件
         tokens = res.tokens;
         tokenMs = res.tokenizeMs;
         cacheSet(key, { tokens: tokens, tokenizeMs: tokenMs });
-        stats.last = {
-          path: filePath, lang: lang, lines: state.lineCount, head: head,
-          readyMs: res.readyMs, tokenizeMs: res.tokenizeMs, totalMs: res.totalMs,
-          roundTripMs: Math.round(performance.now() - t)
-        };
         renderWindow(true);
       } catch (err) {
         if (destroyed || mine !== jobId) return;
@@ -513,8 +505,6 @@
     langFor: langFor,
     escapeHtml: escapeHtml,
     escapeAttr: escapeAttr,
-    LINE_H: LINE_H,
-    /** 最近一次分词的分段耗时，供性能核对使用 */
-    stats: stats
+    fmtSize: fmtSize
   };
 })();

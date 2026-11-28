@@ -60,7 +60,12 @@ func (a *App) AddReferenceDir() map[string]any {
 	if len(paths) == 0 {
 		return map[string]any{"canceled": true}
 	}
-	real, err := resolveWorkspaceRoot(paths[0])
+	return a.addReference(root, seq, paths[0])
+}
+
+// addReference 是选择框返回之后的部分：选择期间项目被切换就丢弃结果。
+func (a *App) addReference(root string, seq int, picked string) map[string]any {
+	real, err := resolveWorkspaceRoot(picked)
 	if err != nil {
 		return map[string]any{"error": "NOT_A_DIRECTORY", "message": err.Error()}
 	}

@@ -138,15 +138,4 @@ function freshDir(name) {
   return dir;
 }
 
-/** 目录链接：Windows 用 junction（不需要管理员），其他平台用 dir */
-function linkDir(target, linkPath) {
-  try {
-    fs.symlinkSync(target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
-    return true;
-  } catch (err) {
-    if (err.code === 'EEXIST') return true;
-    return false;
-  }
-}
-
-module.exports = { ROOT, TMP, run, ok, eq, eqJson, done, freshDir, linkDir };
+module.exports = { ROOT, TMP, run, ok, eq, eqJson, done, freshDir };

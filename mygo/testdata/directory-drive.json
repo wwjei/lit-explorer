@@ -15,7 +15,7 @@
           "name": "设计说明",
           "type": "docx",
           "parent_token": "root",
-          "url": "https://tenant.feishu.cn/docx/docA",
+          "url": "https://tenant.example.com/docx/docA",
           "modified_time": "1700000010"
         }
       ],
@@ -59,7 +59,7 @@
           "doc_token": "docA",
           "doc_type": "docx",
           "title": "设计说明（最新）",
-          "url": "https://tenant.feishu.cn/docx/docA",
+          "url": "https://tenant.example.com/docx/docA",
           "latest_modify_time": "1700000030"
         }
       ],

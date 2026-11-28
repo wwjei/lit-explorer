@@ -1,0 +1,266 @@
+{
+ "steps": [
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": [
+     {
+      "id": "mount-1",
+      "providerId": "fixture-drive",
+      "rootId": "root",
+      "rootType": "folder",
+      "name": "Cache",
+      "rootKind": "directory",
+      "connected": true
+     }
+    ]
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "providers",
+   "res": {
+    "value": [
+     {
+      "id": "fixture-drive",
+      "name": "示例文件夹",
+      "version": "1.0.0",
+      "rootKind": "directory",
+      "defaultRootId": "",
+      "kdocsAuth": false,
+      "inputHint": "粘贴示例文件夹链接，或填写 folder token",
+      "apiVersion": 1
+     },
+     {
+      "id": "fixture-wiki",
+      "name": "示例 Wiki 目录",
+      "version": "1.0.0",
+      "rootKind": "directory",
+      "defaultRootId": "",
+      "kdocsAuth": false,
+      "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
+      "apiVersion": 1
+     },
+     {
+      "id": "kdocs-skill",
+      "name": "金山云文档文件夹",
+      "version": "2.7.1",
+      "rootKind": "directory",
+      "defaultRootId": "@my-documents",
+      "kdocsAuth": true,
+      "inputHint": "留空浏览“我的文档”，进入目标文件夹后可加入快捷访问；也可填写文件夹 ID。使用 WPS 个人账号在浏览器确认登录。",
+      "apiVersion": 1
+     }
+    ]
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "args": {
+    "mountId": "mount-1",
+    "nodeId": "root",
+    "cursor": "",
+    "refresh": false
+   },
+   "res": {
+    "value": {
+     "directory": {
+      "id": "root",
+      "name": "Cache",
+      "type": "folder",
+      "kind": "directory"
+     },
+     "entries": [
+      {
+       "id": "folderA",
+       "name": "资料",
+       "type": "folder",
+       "url": "",
+       "modifiedAt": "1700000000",
+       "kind": "directory"
+      },
+      {
+       "id": "docA",
+       "name": "设计说明",
+       "type": "docx",
+       "url": "https://tenant.example.com/docx/docA",
+       "modifiedAt": "1700000010",
+       "kind": "document"
+      },
+      {
+       "id": "folderC",
+       "name": "其他文件夹",
+       "type": "folder",
+       "url": "",
+       "modifiedAt": "",
+       "kind": "directory"
+      }
+     ],
+     "nextCursor": "next-page"
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "args": {
+    "mountId": "mount-1",
+    "nodeId": "folderA",
+    "cursor": "",
+    "refresh": true
+   },
+   "res": {
+    "value": {
+     "directory": {
+      "id": "folderA",
+      "name": "资料",
+      "type": "folder",
+      "url": "",
+      "modifiedAt": "1700000000",
+      "kind": "directory"
+     },
+     "entries": [
+      {
+       "id": "docB",
+       "name": "刷新后的内容",
+       "type": "docx",
+       "url": "",
+       "modifiedAt": "",
+       "kind": "document"
+      }
+     ],
+     "nextCursor": ""
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "args": {
+    "mountId": "mount-1",
+    "nodeId": "folderA",
+    "cursor": "",
+    "refresh": false
+   },
+   "res": {
+    "value": {
+     "directory": {
+      "id": "folderA",
+      "name": "资料",
+      "type": "folder",
+      "url": "",
+      "modifiedAt": "1700000000",
+      "kind": "directory"
+     },
+     "entries": [
+      {
+       "id": "docB",
+       "name": "刷新后的内容",
+       "type": "docx",
+       "url": "",
+       "modifiedAt": "",
+       "kind": "document"
+      }
+     ],
+     "nextCursor": ""
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "args": {
+    "mountId": "mount-1",
+    "nodeId": "root",
+    "cursor": "",
+    "refresh": false
+   },
+   "res": {
+    "value": {
+     "directory": {
+      "id": "root",
+      "name": "Cache",
+      "type": "folder",
+      "kind": "directory"
+     },
+     "entries": [
+      {
+       "id": "folderA",
+       "name": "资料",
+       "type": "folder",
+       "url": "",
+       "modifiedAt": "1700000000",
+       "kind": "directory"
+      },
+      {
+       "id": "docA",
+       "name": "设计说明",
+       "type": "docx",
+       "url": "https://tenant.example.com/docx/docA",
+       "modifiedAt": "1700000010",
+       "kind": "document"
+      },
+      {
+       "id": "folderC",
+       "name": "其他文件夹",
+       "type": "folder",
+       "url": "",
+       "modifiedAt": "",
+       "kind": "directory"
+      }
+     ],
+     "nextCursor": "next-page"
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "args": {
+    "mountId": "mount-1",
+    "nodeId": "root",
+    "cursor": "",
+    "refresh": true
+   },
+   "res": {
+    "value": {
+     "directory": {
+      "id": "root",
+      "name": "Cache",
+      "type": "folder",
+      "kind": "directory"
+     },
+     "entries": [
+      {
+       "id": "folderA",
+       "name": "资料",
+       "type": "folder",
+       "url": "",
+       "modifiedAt": "1700000000",
+       "kind": "directory"
+      },
+      {
+       "id": "docA",
+       "name": "设计说明",
+       "type": "docx",
+       "url": "https://tenant.example.com/docx/docA",
+       "modifiedAt": "1700000010",
+       "kind": "document"
+      },
+      {
+       "id": "folderC",
+       "name": "其他文件夹",
+       "type": "folder",
+       "url": "",
+       "modifiedAt": "",
+       "kind": "directory"
+      }
+     ],
+     "nextCursor": "next-page"
+    }
+   }
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 # MyGo 移植：体积、能力与代价
 
-2026-10 · 实验分支 `spike/mygo`，已合入 main 并成为随 Release 发布的第二个 Windows 构建
+2026-10 · 实验分支 `spike/mygo`。**历史记录**：MyGo 现已是唯一产品宿主，下文与 Electron 版的对比仅供回溯。
 
 ## 1. 问题
 
@@ -99,7 +99,7 @@ WebView2，产物是单个 Go 可执行文件。它提供 `Bind`（JS ↔ Go 的
    要重新建立回归基线。
 5. **框架成熟度。** MyGo v0.7.1 发布于实验当天，API 仍在快速演进（本实验就踩到
    自定义 scheme 只覆盖主框架的问题）。要接受后续升级与 rebase fork 的成本。
-6. **发布链已补齐。** NSIS 安装包、图标与版本元数据都已跑通（`npm run dist:mygo`
+6. **发布链已补齐。** NSIS 安装包、图标与版本元数据都已跑通（`npm run dist`
    产出 5.5 MB 安装包 / 17.8 MB 免安装版）；代码签名与自动更新与 Electron 版一样
    还没做，原因见 [further_notes.md](../../further_notes.md) 的 N4 / N5。
 7. **构建链更重。** 需要 Go 1.27+ 工具链；前端要先 `npm run build` 再 stage 进

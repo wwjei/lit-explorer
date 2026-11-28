@@ -129,9 +129,9 @@ for (const item of components) {
   }
 }
 
-// 每次从 vendor/meta.json 重新生成 npm 部分，干净 CI 无需预先跑 npm run notices。
+// 每次从 vendor/meta.json 重新生成 npm 部分，干净 CI 无需预先生成。
 // 只在所有 Go 许可检查通过后写产物；stage 失败时负责清除 frontend。
-execFileSync(process.execPath, [path.join(root, 'scripts', 'build-notices.mjs'), '--mygo'], {
+execFileSync(process.execPath, [path.join(root, 'scripts', 'build-notices.mjs')], {
   cwd: root, stdio: 'inherit',
 });
 fs.appendFileSync(outFile, lines.join('\n'));

@@ -109,7 +109,6 @@ type directoryCache struct {
 }
 type directorySession struct {
 	kdocsIdentity string
-	credential    *feishuFlow
 	scopeID       string
 	attemptID     string
 	cursors       map[string]map[string]bool
@@ -126,7 +125,6 @@ type directorySession struct {
 }
 type directoryPluginService struct {
 	kdocs         *kdocsPlugin
-	auth          *feishuAuth
 	providerOrder []string
 	connecting    map[*directorySession]bool
 	mu            sync.Mutex
@@ -243,23 +241,26 @@ func directoryNormalize(raw any, p directoryProvider, fields map[string]string) 
 }
 func newDirectoryPlugins() *directoryPluginService {
 	s := &directoryPluginService{connecting: map[*directorySession]bool{}, providers: map[string]directoryProvider{}, sessions: map[string]*directorySession{}, client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("REDIRECT_DENIED") }}}
-	s.auth = newFeishuAuth(s.client)
 	dir, _ := appPathUserData()
 	file := ""
 	if dir != "" {
 		file = filepath.Join(dir, "credentials", "kdocs.bin")
 	}
 	s.kdocs = newKdocsPlugin(file, s.client)
-	raw, err := frontendFS.ReadFile("frontend/src/shared/directory-providers.json")
-	if err != nil {
-		return s
+	if raw, err := frontendFS.ReadFile("frontend/src/shared/directory-providers.json"); err == nil {
+		s.loadCatalog(raw)
 	}
+	return s
+}
+
+// 契约版本不匹配时整份清单拒绝加载，而不是只跳过个别条目。
+func (s *directoryPluginService) loadCatalog(raw []byte) {
 	var catalog struct {
 		APIVersion int                 `json:"apiVersion"`
 		Providers  []directoryProvider `json:"providers"`
 	}
 	if json.Unmarshal(raw, &catalog) != nil || catalog.APIVersion != 1 {
-		return s
+		return
 	}
 	for _, p := range catalog.Providers {
 		if p.Transport == "kdocs-skill" {
@@ -305,10 +306,8 @@ func newDirectoryPlugins() *directoryPluginService {
 			s.providerOrder = append(s.providerOrder, p.ID)
 		}
 	}
-	return s
 }
 func (s *directoryPluginService) activate(root string) {
-	s.auth.clear()
 	s.kdocs.clear()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -442,12 +441,6 @@ func (s *directoryPluginService) request(session *directorySession, op directory
 	defer cancel()
 	token := session.token
 	var err error
-	if session.credential != nil {
-		token, err = s.auth.token(session.credential, session.ctx)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if session.provider.Authentication != nil {
 		query.Set(session.provider.Authentication.Parameter, token)
 	}
@@ -664,9 +657,9 @@ func directoryRootConfig(provider directoryProvider, raw string) (string, string
 	return root, typeID, nil
 }
 func (s *directoryPluginService) connect(input map[string]any) (any, error) {
-	return s.connectWithCredential(input, nil, nil)
+	return s.connectWithSeq(input, nil)
 }
-func (s *directoryPluginService) connectWithCredential(input map[string]any, credential *feishuFlow, expectedSeq *int) (any, error) {
+func (s *directoryPluginService) connectWithSeq(input map[string]any, expectedSeq *int) (any, error) {
 	s.mu.Lock()
 	seq := s.seq
 	if expectedSeq != nil && seq != *expectedSeq {
@@ -702,11 +695,10 @@ func (s *directoryPluginService) connectWithCredential(input map[string]any, cre
 		m.RootType = rootType
 	}
 	token := directoryText(input["token"], 4096)
-	authID := directoryText(input["authId"], 4096)
-	if !exists || !directoryRemoteID(m.RootID) || (p.Transport != "kdocs-skill" && authID == "" && credential == nil && (token == "" || strings.ContainsAny(token, " \t\r\n"))) || (authID != "" && (p.APIOrigin != "https://open.feishu.cn" || !strings.HasPrefix(p.ID, "feishu-"))) {
+	if !exists || !directoryRemoteID(m.RootID) || (p.Transport != "kdocs-skill" && (token == "" || strings.ContainsAny(token, " \t\r\n"))) {
 		return nil, fmt.Errorf("BAD_REQUEST")
 	}
-	if p.Transport == "kdocs-skill" && (token != "" || authID != "") {
+	if p.Transport == "kdocs-skill" && token != "" {
 		return nil, fmt.Errorf("BAD_REQUEST")
 	}
 	if m.ID == "" {
@@ -725,15 +717,7 @@ func (s *directoryPluginService) connectWithCredential(input map[string]any, cre
 		rootType = p.Root.DefaultType
 	}
 	root := directoryNode{ID: m.RootID, Name: m.Name, Type: rootType, Kind: p.Root.Kind}
-	session := &directorySession{credential: credential, attemptID: directoryText(input["attemptId"], 128), cursors: map[string]map[string]bool{}, mount: m, provider: p, token: token, seq: seq, ctx: ctx, cancel: cancel, nodes: map[string]directoryNode{root.ID: root}, cache: map[string]directoryCache{}}
-	if authID != "" {
-		var err error
-		session.credential, err = s.auth.take(authID)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-	}
+	session := &directorySession{attemptID: directoryText(input["attemptId"], 128), cursors: map[string]map[string]bool{}, mount: m, provider: p, token: token, seq: seq, ctx: ctx, cancel: cancel, nodes: map[string]directoryNode{root.ID: root}, cache: map[string]directoryCache{}}
 	s.mu.Lock()
 	s.connecting[session] = true
 	s.mu.Unlock()
@@ -798,7 +782,7 @@ func (s *directoryPluginService) connectWithCredential(input map[string]any, cre
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if seq != s.seq {
+	if seq != s.seq || ctx.Err() != nil {
 		cancel()
 		return nil, fmt.Errorf("SUPERSEDED")
 	}
@@ -955,7 +939,7 @@ func (s *directoryPluginService) pin(mountID, nodeID string) (any, error) {
 		}
 	}
 	s.mu.Unlock()
-	return s.connectWithCredential(input, source.credential, &seq)
+	return s.connectWithSeq(input, &seq)
 }
 func (s *directoryPluginService) remove(id string) {
 	s.mu.Lock()
@@ -990,13 +974,12 @@ func (a *App) DirectoryCall(method string, args map[string]any) map[string]any {
 		list := []map[string]any{}
 		for _, providerID := range s.providerOrder {
 			p := s.providers[providerID]
-			list = append(list, map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "rootKind": p.Root.Kind, "defaultRootId": p.Root.DefaultID, "browserAuth": strings.HasPrefix(p.ID, "feishu-"), "kdocsAuth": p.Transport == "kdocs-skill", "inputHint": p.InputHint, "apiVersion": 1})
+			list = append(list, map[string]any{"id": p.ID, "name": p.Name, "version": p.Version, "rootKind": p.Root.Kind, "defaultRootId": p.Root.DefaultID, "kdocsAuth": p.Transport == "kdocs-skill", "inputHint": p.InputHint, "apiVersion": 1})
 		}
 		value = list
 	case "mounts":
 		value = s.mounts()
 	case "cancel":
-		s.auth.cancelFlow(directoryText(args["attemptId"], 4096))
 		s.kdocs.cancel(directoryText(args["attemptId"], 128))
 		s.mu.Lock()
 		for session := range s.connecting {
@@ -1049,27 +1032,6 @@ func (a *App) DirectoryCall(method string, args map[string]any) map[string]any {
 		}
 		s.mu.Unlock()
 		value, err = s.kdocs.logout()
-	case "authStart":
-		s.mu.Lock()
-		hasRoot := s.root != ""
-		seq := s.seq
-		s.mu.Unlock()
-		if !hasRoot {
-			err = fmt.Errorf("NO_WORKSPACE")
-		} else {
-			value, err = s.auth.start(args)
-			s.mu.Lock()
-			stale := seq != s.seq
-			s.mu.Unlock()
-			if stale {
-				s.auth.cancelFlow(directoryText(args["attemptId"], 4096))
-				s.kdocs.cancel(directoryText(args["attemptId"], 128))
-				value = nil
-				err = fmt.Errorf("SUPERSEDED")
-			}
-		}
-	case "authPoll":
-		value, err = s.auth.poll(directoryText(args["authId"], 4096))
 	case "connect":
 		value, err = s.connect(args)
 	case "list":

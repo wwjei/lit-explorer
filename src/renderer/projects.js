@@ -638,7 +638,6 @@
    * ------------------------------------------------------------------ */
   window.PV = window.PV || {};
   window.PV.projects = {
-    MAX: MAX,
     init: (h) => Object.assign(hooks, h || {}),
     load: load,
     setActive: setActive,
@@ -647,9 +646,7 @@
     navOf: navOf,
     saveNav: saveNav,
     mount: mount,
-    render: render,
     warnFull: warnFull,
-    list: () => projects.slice(),
-    samePath: samePath
+    list: () => projects.slice()
   };
 })();

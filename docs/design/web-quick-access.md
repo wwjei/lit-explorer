@@ -2,6 +2,7 @@
 
 > 状态：**已实施（v1.2）——在预览列里内嵌网页，不做「点击后用系统浏览器打开」**。
 > 2026-10-25
+> 实现说明：下文按设计时的 Electron 主进程描述；现行实现只在 Go 宿主（`mygo/`），文中的 `WebContentsView` 对应原生子 WebView。
 > 相关：[FEATURES.md](../../FEATURES.md) 的 A18；仓库里的 README「隐私与联网」与
 > `docs/agents/security.md` 的「内嵌网页视图」（这两份不进安装包）。
 
@@ -99,7 +100,7 @@
 - 网页条目**不写 `path`**，避免被按路径分派的代码误当成文件；
 - 名称上限 120 字符，URL 上限 2048 字符。
 
-主进程 `test/host/state-sanitize.js` 的 `sanitizeFavorites()` 是唯一写入闸门，现在
+主进程 `mygo/statefile.go` 的 `sanitizeFavorites()`（地址规范化在 `normalizeWebURL`）是唯一写入闸门，现在
 没有 `path` 的条目会被直接丢掉，必须增加分支：
 
 ```js
@@ -119,7 +120,7 @@ function sanitizeWebUrl(raw) {
 
 ## 5. 预览集成
 
-- 新增主进程模块 `test/host/web-views.js`，持有 `Map<url, { view, rect, visible, loaded, failed }>`；
+- 主进程由 `mygo/main.go` 的 `syncWebViews` / `desiredWebViews` 和 `mygo/childwebview.go` 持有 `Map<url, { view, rect, visible, loaded, failed }>`；
 - 新增 `kind: 'web'` 的预览节点；`preview-body.js` 只画一个加载 / 失败占位区和头部，
   真实页面由主进程的 `WebContentsView` 覆盖在窗格正文上；
 - 渲染进程通过 `web:sync` 声明式提交
