@@ -42,7 +42,7 @@ jobs:
       - name: 构建前端资源
         # go vet 要编译 go:embed 的 mygo/frontend
         run: npm run build && node mygo/stage-frontend.mjs
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mygo/go.mod
           cache-dependency-path: mygo/go.sum
@@ -80,7 +80,7 @@ jobs:
         run: npm run build
 
       - name: 安装 Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: mygo/go.mod
           cache-dependency-path: mygo/go.sum
@@ -121,7 +121,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mygo/go.mod
           cache-dependency-path: mygo/go.sum
@@ -147,7 +147,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: mygo/go.mod
           cache-dependency-path: mygo/go.sum
