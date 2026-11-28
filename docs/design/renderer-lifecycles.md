@@ -1,6 +1,6 @@
 # 界面生命周期与异步转换
 
-共享 renderer 同时用于 Electron 与 MyGo。这里记录跨回调的状态与资源归属，避免用单个“加载中”标志代替多个独立生命周期。
+渲染层由 Go 宿主（MyGo）加载，开发期界面测试由 Electron 加内存桩承载。这里记录跨回调的状态与资源归属，避免用单个“加载中”标志代替多个独立生命周期。
 
 ## 窗格与渲染任务
 
@@ -27,7 +27,7 @@
 
 初始化只读取一次设置；openRoot 等待 settingsReady 后执行一次导航恢复。用户导航能中断恢复，其最新选择优先，旧恢复不能再套用源码模式或固定布局。
 
-单列 `init → loading → ready/error`，响应还要匹配原来的 slot 对象。`pv.list(dir, requestId=0)` 的异步元信息回传 `{dir, metas, requestId}`，仅当前列接受；Electron preload/IPC 和 MyGo bridge/宿主契约相同。requestId 只是相关性编号，不授予路径权限。
+单列 `init → loading → ready/error`，响应还要匹配原来的 slot 对象。`pv.list(dir, requestId=0)` 的异步元信息回传 `{dir, metas, requestId}`，仅当前列接受；测试桩与 MyGo bridge/宿主遵守同一份 `src/shared/bridge-contract.json`。requestId 只是相关性编号，不授予路径权限。
 
 `changes.js` 的晚到 stat 也检查工作区、窗格任务及目录加载身份；刷新事务不能跨项目或新导航继续恢复滚动、显示完成提示。
 
