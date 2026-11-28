@@ -4,21 +4,27 @@
 npm run build
 npm test                    # 渲染器纯逻辑 + Electron 测试工具中的真实 DOM
 npm run check:docs
+npm run check:bridge          # window.pv 契约：Go、bridge.js、渲染层、测试桩
 node mygo/stage-frontend.mjs
 cd mygo && go test ./... && go build .
 ```
 
-测试宿主只在 `test/host/`；产品系统边界以 Go 测试为准。Linux 可运行渲染回归与 Go 核心测试，
+没有 Node 宿主：Electron 测试用 `test/stub/` 的内存桩模拟 `window.pv`，路径授权、设置白名单、保存冲突、
+云目录与授权等系统边界只由 Go 测试验证（`mygo/host_boundary_test.go`、`statefile_test.go`、`*_parity_test.go`）。
+改桥接先改 `src/shared/bridge-contract.json`，再让 `npm run check:bridge` 与 `go test` 指出还差哪里。
+Linux 可运行渲染回归与 Go 核心测试，
 原生窗口、WebView2、文件名大小写与安装行为须由 Windows CI / 独立实例验证。
 TestWithin 按当前平台验证路径边界和大小写规则，所有平台均完整执行。
 
 两套 JS 测试支持 `--only=<id,...>` / `--skip=<id,...>`，只执行选中的准备步骤。
 界面用例使用隐藏窗口、独立临时目录及受控 IPC；条件等待，不为成功路径增加固定 sleep。
 
-- S2–S16：Markdown、路径、契约、目录/授权、保存队列与版本检测、48 小时目录缓存。
-- C/P/E/F/R/D/W/L：渲染竞态、布局、SVG、查找、刷新、云目录及界面所有权。
+- 单元 S2/S7/S14/S15：Markdown、界面路径、保存队列与版本检测。
+- 界面 S1/C/M/P/E/F/R/D/L：渲染竞态、布局、SVG、查找、刷新、云目录（回放 `test/fixtures/ipc/` 录制）及界面所有权。
 - L1–L4：销毁窗格、保存中撤销、导航代次、遮挡和 picker 归属。
-- D4 / S16 / TestDirectoryFolderCacheRefresh：单文件夹刷新、分页失效与旧请求隔离。
+- D4（界面右键刷新只请求目标）/ `TestDirectoryFolderCacheRefresh` / `TestDirectoryCacheLifecycleParity`：单文件夹刷新、分页失效与旧请求隔离。
+- `TestIPCFixture*`：界面测试回放的录制与真实 `App` 输出同形；`TestBridge*`：契约与 Go 方法 / 事件逐项一致。
+- 网页视图（WebView2 子视图）与网页读剪贴板的站点询问是原生行为，Electron 测试不覆盖；`desiredWebViews` / `normalizeWebURL` 的地址规则由 Go 测试覆盖，其余靠 Windows / macOS 的原生探针与人工验收。
 - TestProductDataMigration / TestProductMigrationFromFormerRuntime / TestProductMigrationDoesNotCopyLinks：
   升级迁移、保留新数据、不恢复退出凭据、不导入不兼容密文、不复制链接或提交半成品。
 - scripts/verify-installer.ps1：CI 临时安装目录中验证产品身份、安装、升级及卸载。

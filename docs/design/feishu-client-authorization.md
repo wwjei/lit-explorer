@@ -59,14 +59,13 @@ Lit 可以实现“不部署 Lit 授权服务，凭据留在用户客户端”�
 
 ## 代码入口
 
-- Electron：`test/host/feishu-auth.js`，设备流程与内存凭据；`directory-plugins.js` 连接挂载并在请求前取有效 token。
-- MyGo：`mygo/feishu_auth.go`，同一共享配置和状态机；`directory_plugins.go` 接业务桥接。
+- `mygo/feishu_auth.go`：设备流程、共享配置、状态机与内存凭据；`directory_plugins.go` 连接挂载、接业务桥接并在请求前取有效 token。
 - 界面：`src/renderer/cloud-directories.js`，授权方式、确认码、系统浏览器、取消和连接状态。
 - 桥接方法：`authStart`、`authPoll`、现有 `cancel`、带一次性 authId 的 `connect`。不提供获取原始 token、任意请求或任意认证端点的方法。
 
 ## 自动验证与真实测试准备
 
-自动测试使用 `test/fixtures/feishu-auth.json`，没有调用真实注册接口或创建远程应用。
+自动测试使用 `mygo/testdata/feishu-auth.json`（`feishu_auth_test.go`、`feishu_auth_parity_test.go`），没有调用真实注册接口或创建远程应用；界面流程回放 `test/fixtures/ipc/d1`–`d2`。
 
 - S11：注册 → 设备授权、轮询节流 / slow_down、拒绝 / 过期、取消、单次消费、刷新合并、URL 域名和 DPoP 拒绝。
 - D2：真实界面经过两次浏览器跳转桩，授权后连接文件夹并打开其中的文档、秘密不入界面 / 设置、关闭表单取消。

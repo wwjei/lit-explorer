@@ -9,7 +9,8 @@
 - `mygo/product_data.go`：首次升级迁移设置与兼容密文；不覆盖新数据或复制不兼容凭据。
 - `mygo/statefile.go`：设置白名单、项目、收藏、布局与原子持久化。
 - `mygo/fsapi.go`：真实路径授权、文件列表、读取、SVG 版本冲突保存。
-- `mygo/bridge.js`：`window.pv` 契约，原生 RPC 与事件。
+- `mygo/bridge.js`：`window.pv` 适配层，原生 RPC 与事件。
+- `src/shared/bridge-contract.json`：`window.pv` 的唯一契约（方法、Go 方法名、参数个数、事件）；`mygo/bridge_contract_test.go` 与 `scripts/check-bridge.mjs` 核对 Go、`bridge.js`、渲染层与测试桩。
 - `build/installer.nsi` / `build/close-app.ps1`：安装目录、旧安装接管、快捷方式、卸载、文件夹右键菜单；只请求关闭目标应用，不强杀。
 - `scripts/build-mygo.mjs`：生成框架配置、staging、原生编译及产品安装器；`scripts/verify-installer.ps1` 在 Windows CI 验证安装/升级/卸载；`scripts/verify-macos.mjs` 验证 DMG、通用架构、临时签名与真实 WKWebView 启动。
 
@@ -45,11 +46,12 @@
 
 ## 测试与构建
 
-- `test/unit.test.cjs`：渲染纯逻辑、Node 测试宿主契约及 S14–S16 并发回归。
-- `test/integration.test.cjs`：真实 DOM + 受控 IPC，C/P/E/F/R/D/W/L 段落。
-- `test/host/`：仅测试用的 Node 适配与 preload，不是第二个产品；`main.js` 不包含产品窗口/生命周期。
+- `test/unit.test.cjs`：渲染纯逻辑（Markdown、路径、保存队列、版本检测）。
+- `test/integration.test.cjs`：真实 DOM + 受控 IPC，S1/C/M/R/D/F/P/E/L 段落。
+- `test/stub/`：Electron 测试台的内存宿主桩。`preload.js` 直接运行 `mygo/bridge.js`，`handlers.js` 给出各 `App.*` 通道的默认应答和录制回放。不是第二个宿主：路径授权、保存冲突等规则只在 Go 测试里验证。
+- `test/fixtures/ipc/`：从真实交互录制的云目录、参考目录、Markdown 图片应答；`mygo/ipc_fixtures_test.go` 逐项核对真实 `App` 的输出形状。
 - `mygo/frontend_test.go`：确认原生入口直接返回 HTML，不产生 WKWebView 自定义协议无法跟随的 index.html 重定向。
-- `mygo/*_test.go`：原生授权、安全边界、凭据、缓存、工作区提交、数据迁移、窗口状态。
+- `mygo/*_test.go`：原生授权、安全边界（`host_boundary_test.go`）、设置白名单与网页地址（`statefile_test.go`）、云目录 / 飞书 / 金山（`*_parity_test.go`）、凭据、缓存、工作区提交、数据迁移、窗口状态；`mygo/testdata/` 是云目录测试夹具。
 - `mygo/stage-frontend.mjs`：仅复制 renderer/shared/资源/产品文档，生成 Go + npm 第三方许可；不复制测试宿主。
 - `scripts/run-native.mjs`：Windows / macOS 开发启动；`scripts/run-probe.mjs`：独立 profile 的原生探针。
 

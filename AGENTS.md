@@ -2,7 +2,7 @@
 
 Lit Explorer：Windows / macOS 原生项目文件浏览器。唯一产品宿主在 `mygo/`（Go + WebView2 / WKWebView），
 渲染层在 `src/renderer/`。MyGo 是技术框架名，只出现在技术说明与许可中，不作产品名称。
-Electron 仅用于开发期界面测试，Node 契约宿主在 `test/host/`，绝不进入发行产物。
+Electron 仅用于开发期界面测试，宿主由 `test/stub/` 的内存桩代替，没有 Node 宿主实现，绝不进入发行产物。
 
 先读 [CODEMAP.md](CODEMAP.md) 找业务入口。
 
@@ -13,6 +13,7 @@ Electron 仅用于开发期界面测试，Node 契约宿主在 `test/host/`，�
 | 依赖与许可 | [docs/agents/dependencies.md](docs/agents/dependencies.md) |
 | 测试与探针 | [docs/agents/verify.md](docs/agents/verify.md) |
 | 原生宿主 | [mygo/README.md](mygo/README.md)、`mygo/main.go` |
+| 桥接契约（`window.pv`） | `src/shared/bridge-contract.json`、`mygo/bridge.js`、`scripts/check-bridge.mjs` |
 | 路径授权与凭据 | [docs/agents/security.md](docs/agents/security.md) |
 | 安装身份、迁移与发布 | `src/shared/product.json`、`mygo/product_data.go`、`build/installer.nsi`、`scripts/verify-macos.mjs`、[docs/agents/release.md](docs/agents/release.md) |
 | 文档与注释 | [docs/agents/conventions.md](docs/agents/conventions.md) |

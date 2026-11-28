@@ -34,7 +34,8 @@ staging 先准备 go:embed 输入，再按实际链接依赖生成合并许可�
 
 ## 界面测试
 
-Electron 只作为开发期 DOM 测试工具。`test/host` 包含受控 Node 契约宿主，不在产品源代码、
-打包输入或用户文档中提供启动入口。原生边界以 Go 实现和测试为准，修改桥接同时维护契约夹具。
+Electron 只作为开发期 DOM 测试工具。`test/stub` 是它背后的内存桩，没有 Node 宿主实现，不在产品源代码、
+打包输入或用户文档中提供启动入口。原生边界以 Go 实现和测试为准；修改桥接先改 `src/shared/bridge-contract.json`，
+再让 `npm run check:bridge` 与 Go 契约测试指出需要同步的地方，录制夹具在 `test/fixtures/ipc/`。
 `scripts/verify-macos.mjs` 在 macOS CI 验证 DMG、原生启动与 Markdown 本地链接。
 界面测试不代替真实 WebView2 / WKWebView 的焦点、DPI、权限及登录体验验收。

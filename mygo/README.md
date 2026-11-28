@@ -1,7 +1,7 @@
 # Lit Explorer 原生宿主
 
 技术实现使用 [MyGo](https://github.com/egoist/mygo)（Go + WebView2 / WKWebView）；产品名只用 Lit Explorer。
-本目录是唯一产品主进程。`test/host/` 的 Node 代码仅供跨平台渲染契约测试。
+本目录是唯一的宿主实现。Electron 界面测试用 `test/stub/` 的内存桩，宿主规则只在这里的 Go 测试里验证。
 
 ```bash
 npm run build

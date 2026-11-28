@@ -35,11 +35,9 @@ API 授权与在线网页自身登录仍各自管理。普通网页文件夹链�
 | 入口 | 职责 |
 | --- | --- |
 | `src/shared/kdocs-skill.json` | 固定引导页、交换端点、工具端点和参考协议版本 |
-| `test/host/kdocs-plugin.js` | Node 原生授权、到期 / 取消、四个读取操作、账号身份绑定 |
-| `test/host/protected-credentials.js` | 宿主注入系统加密能力，写受保护的凭据文件 |
-| `mygo/kdocs_plugin.go` | Go 同形协议、授权与读取操作 |
+| `mygo/kdocs_plugin.go` | 原生授权、到期 / 取消、四个读取操作、账号身份绑定 |
 | `mygo/kdocs_protection_windows.go` | Windows 当前用户 DPAPI，无外部命令或新增库 |
-| `test/host/directory-plugins.js` / `mygo/directory_plugins.go` | 节点 / 分页授权、目录验证、快捷项、缓存和项目切换 |
+| `mygo/directory_plugins.go` | 节点 / 分页授权、目录验证、快捷项、缓存和项目切换 |
 
 `kdocsAuthStart` 返回临时授权链接和状态，`kdocsAuthPoll` 轮询，`kdocsLogout` 删除本机授权；原始 token / 服务错误信息不经 IPC 返回。目录入口沿用 connect / list / details / open / pin。
 
@@ -67,7 +65,7 @@ Skill 授权本身可能覆盖比某个文件夹更多的能力；Lit 限制读�
 
 ## 验证与实际资源
 
-共享 `test/fixtures/kdocs-skill.json`，Node S12/S13 覆盖原生授权、节流、取消、过期、企业拒绝、账号切换、受保护持久化、读取白名单与失效清理。D3 覆盖浏览器跳转桩、目录分页 / 详情、子目录快捷项、切项目复用与界面退出。Go `TestKdocsNative*` 覆盖同一契约及取消边界；Windows 构建检查 DPAPI 绑定是否可编译。
+Go 测试使用 `mygo/testdata/kdocs-skill.json`：`kdocs_plugin_test.go` 与 `kdocs_plugin_parity_test.go` 覆盖原生授权、节流、取消、过期、企业拒绝、账号切换、受保护持久化（`TestKdocsNoPlaintextFallback`）、读取白名单与失效清理。界面 D3 回放 `test/fixtures/ipc/d3-kdocs.json`，覆盖浏览器跳转桩、目录分页 / 详情、子目录快捷项、切项目复用与界面退出。Windows 构建检查 DPAPI 绑定是否可编译。
 
 尚未用真实 WPS 个人账号联调。官方当前 Go 实现未公开，直接工具协议可能变化，模拟结果不能替代平台实际验证；自动化测试也不证明真实 Windows 的安全存储和浏览器交互已经验收。
 
