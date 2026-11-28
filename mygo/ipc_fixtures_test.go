@@ -161,7 +161,7 @@ func TestIPCFixturesCallRealHostMethods(t *testing.T) {
 	for i := 0; i < typ.NumMethod(); i++ {
 		exported[typ.Method(i).Name] = true
 	}
-	src, err := os.ReadFile("directory_plugins.go")
+	src, err := os.ReadFile("directory_bridge.go")
 	if err != nil {
 		t.Fatal(err)
 	}

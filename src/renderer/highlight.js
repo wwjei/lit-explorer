@@ -14,8 +14,6 @@
   const OVERSCAN = 40;
   /** 少于这个行数直接全量渲染，不做窗口化 */
   const ALL_RENDER_MAX = 500;
-  /** 单行超过这个长度不参与高亮（交给 TextMate 跳过，避免正则回溯爆炸） */
-  const MAX_TOKENIZE_LINE = 2000;
   /** 单行渲染上限，超出截断显示 */
   const MAX_RENDER_LINE = 20000;
   /** 超过这个大小默认不高亮 */

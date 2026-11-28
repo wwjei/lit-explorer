@@ -4,7 +4,7 @@
 
 ## 启动、安装与状态
 
-- `mygo/main.go`：应用、窗口、桥接、工作区提交、网页视图、原生菜单与预览服务。
+- `mygo/main.go`：应用入口、窗口创建与几何；同包按职责拆分：`workspace.go`（工作区提交）、`files.go`（文件系统调用与预览服务）、`webviews.go`（网页子视图）、`system.go`（系统打开 / 项目图标）、`window_menu.go`（窗口状态、原生菜单）。
 - `src/shared/product.json`：产品名称、构建 slug、稳定技术标识。
 - `mygo/product_data.go`：首次升级迁移设置与兼容密文；不覆盖新数据或复制不兼容凭据。
 - `mygo/statefile.go`：设置白名单、项目、收藏、布局与原子持久化。
@@ -38,7 +38,7 @@
 ## 云目录
 
 - `src/shared/directory-providers.json`：版本化声明、固定 API 域名、目录根与节点映射。
-- `mygo/directory_plugins.go`：`DirectoryCall`、会话/已发现节点/游标授权；48 小时、128 页缓存；刷新文件夹失效其全部分页，版本检查阻止旧响应回填。
+- `mygo/directory_*.go`：`DirectoryCall`（`directory_bridge.go`）、会话/已发现节点/游标授权；48 小时、128 页缓存；刷新文件夹失效其全部分页，版本检查阻止旧响应回填。
 - `mygo/kdocs_plugin.go` / `kdocs_protection_windows.go` / `kdocs_protection_darwin.go` / `src/shared/kdocs-skill.json`：官方浏览器授权、四个读取工具、DPAPI / 钥匙串保护。
 - `mygo/references.go`：原生目录选择授权与项目只读参考根。
 - `pv.list(dir, requestId=0)` 的元信息事件带 requestId，只有当前列接受。
