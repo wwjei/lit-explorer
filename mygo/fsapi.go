@@ -1,6 +1,6 @@
 package main
 
-// 文件系统访问层：把 test/host/fs-api.js 的授权模型与上限照搬过来。
+// 文件系统访问层：授权模型与上限。
 // 所有对外路径先解析真实路径（junction / 符号链接也越不过工作区边界），
 // 写能力仍然只有「覆盖工作区内已存在的 .svg」一个入口。
 
@@ -25,7 +25,7 @@ const (
 	maxDocBytes     = 25 * 1024 * 1024
 	maxSvgWrite     = 20 * 1024 * 1024
 	sniffBytes      = 8192
-	maxMdImages     = 60
+	maxMdImages     = 100
 	imgSrcMax       = 2048
 	imgMaxBytes     = 32 * 1024 * 1024
 	maxIconDataChar = 512 * 1024

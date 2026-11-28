@@ -17,7 +17,7 @@ type directoryRoundTrip func(*http.Request) (*http.Response, error)
 func (fn directoryRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
 func TestDirectoryPluginFeishuContract(t *testing.T) {
 	isolateState(t)
-	bytes, err := os.ReadFile("../test/fixtures/feishu-directory.json")
+	bytes, err := os.ReadFile("testdata/feishu-directory.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestDirectoryPluginFeishuContract(t *testing.T) {
 
 func TestDirectoryPluginDocumentAndWiki(t *testing.T) {
 	isolateState(t)
-	data, err := os.ReadFile("../test/fixtures/feishu-directory.json")
+	data, err := os.ReadFile("testdata/feishu-directory.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestDirectoryPluginDocumentAndWiki(t *testing.T) {
 
 func TestDirectoryFolderCacheRefresh(t *testing.T) {
 	isolateState(t)
-	bytes, err := os.ReadFile("../test/fixtures/feishu-directory.json")
+	bytes, err := os.ReadFile("testdata/feishu-directory.json")
 	if err != nil {
 		t.Fatal(err)
 	}

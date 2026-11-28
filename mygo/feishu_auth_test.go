@@ -14,7 +14,7 @@ import (
 
 func authFixture(t *testing.T) (*feishuAuth, *[]string, *[]*http.Request, *time.Time) {
 	t.Helper()
-	raw, err := os.ReadFile("../test/fixtures/feishu-auth.json")
+	raw, err := os.ReadFile("testdata/feishu-auth.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestDirectoryDeviceAuthConnection(t *testing.T) {
 	service := newDirectoryPlugins()
 	service.auth = auth
 	service.activate("auth-project")
-	raw, err := os.ReadFile("../test/fixtures/feishu-directory.json")
+	raw, err := os.ReadFile("testdata/feishu-directory.json")
 	if err != nil {
 		t.Fatal(err)
 	}

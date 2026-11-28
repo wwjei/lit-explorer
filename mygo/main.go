@@ -1,7 +1,7 @@
 package main
 
 // Lit Explorer 原生宿主：用系统 WebView2 / WKWebView 承载渲染层，
-// Go 侧重新实现 preload 暴露的那些能力（文件系统、状态、菜单、协议、窗口）。
+// Go 侧实现 bridge.js 暴露的全部能力（文件系统、状态、菜单、协议、窗口）。
 // 内嵌网页由 fork 的 ChildWebView 承载，状态与可见性在 UI 线程上同步。
 
 import (
@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/gif"
@@ -579,7 +580,11 @@ func (a *App) ResolveImages(mdPath string, srcs []string) map[string]any {
 		}
 		st, err := os.Stat(real)
 		if err != nil {
-			items = append(items, imageItem{Src: raw, Error: "ESTAT"})
+			code := "EIMG"
+			if errors.Is(err, fs.ErrNotExist) {
+				code = "ENOENT"
+			}
+			items = append(items, imageItem{Src: raw, Error: code})
 			continue
 		}
 		if st.IsDir() {
@@ -659,7 +664,12 @@ func startPreviewServer() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc(prefix, func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, prefix)
-		p = strings.TrimPrefix(p, "/")
+		if runtime.GOOS != "windows" {
+			// 类 Unix 的绝对路径以 / 开头，toPreviewURL 为避免双斜杠重定向把它去掉了。
+			p = "/" + strings.TrimPrefix(p, "/")
+		} else {
+			p = strings.TrimPrefix(p, "/")
+		}
 		if os.Getenv("MYGO_DEBUG") != "" {
 			log.Printf("pv %s path=%q", r.Method, p)
 		}
@@ -689,7 +699,12 @@ func toPreviewURL(abs string) string {
 	for i := range segs {
 		segs[i] = url.PathEscape(segs[i])
 	}
-	return previewBase + strings.Join(segs, "/")
+	joined := strings.Join(segs, "/")
+	if runtime.GOOS != "windows" {
+		// previewBase 已以 / 结尾；再带一个会让 ServeMux 把请求重定向到清理后的地址。
+		joined = strings.TrimPrefix(joined, "/")
+	}
+	return previewBase + joined
 }
 
 func servePreview(w http.ResponseWriter, r *http.Request) {
@@ -750,15 +765,15 @@ func (a *App) CopyText(text string) map[string]any {
 const maxWebViews = 6
 
 // WebSync 实现 web:sync：按地址保活子 webview，并更新矩形 / 可见性。
-// 地址不在列表里的视图销毁；同一地址只留一份（与 web-views.js 一致）。
+// 地址不在列表里的视图销毁；同一地址只留一份。
 func (a *App) WebSync(list []webSyncItem) map[string]any {
 	var result map[string]any
 	mygo.RunOnMain(func() { result = a.syncWebViews(list) })
 	return result
 }
 
-// 与 OnState / WebReload 同在 UI 线程，状态改变与 SetVisible 不会交错。
-func (a *App) syncWebViews(list []webSyncItem) map[string]any {
+// desiredWebViews 只留合法的 http(s) 地址，同一地址优先保留可见的那条，最多 maxWebViews 个。
+func desiredWebViews(list []webSyncItem) map[string]webSyncItem {
 	desired := map[string]webSyncItem{}
 	for _, raw := range list {
 		if len(desired) >= maxWebViews {
@@ -773,6 +788,12 @@ func (a *App) syncWebViews(list []webSyncItem) map[string]any {
 		}
 		desired[raw.URL] = want
 	}
+	return desired
+}
+
+// 与 OnState / WebReload 同在 UI 线程，状态改变与 SetVisible 不会交错。
+func (a *App) syncWebViews(list []webSyncItem) map[string]any {
+	desired := desiredWebViews(list)
 
 	a.webMu.Lock()
 	existing := make(map[string]*webViewRec, len(a.webViews))

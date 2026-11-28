@@ -250,16 +250,20 @@ func newDirectoryPlugins() *directoryPluginService {
 		file = filepath.Join(dir, "credentials", "kdocs.bin")
 	}
 	s.kdocs = newKdocsPlugin(file, s.client)
-	raw, err := frontendFS.ReadFile("frontend/src/shared/directory-providers.json")
-	if err != nil {
-		return s
+	if raw, err := frontendFS.ReadFile("frontend/src/shared/directory-providers.json"); err == nil {
+		s.loadCatalog(raw)
 	}
+	return s
+}
+
+// 契约版本不匹配时整份清单拒绝加载，而不是只跳过个别条目。
+func (s *directoryPluginService) loadCatalog(raw []byte) {
 	var catalog struct {
 		APIVersion int                 `json:"apiVersion"`
 		Providers  []directoryProvider `json:"providers"`
 	}
 	if json.Unmarshal(raw, &catalog) != nil || catalog.APIVersion != 1 {
-		return s
+		return
 	}
 	for _, p := range catalog.Providers {
 		if p.Transport == "kdocs-skill" {
@@ -305,7 +309,6 @@ func newDirectoryPlugins() *directoryPluginService {
 			s.providerOrder = append(s.providerOrder, p.ID)
 		}
 	}
-	return s
 }
 func (s *directoryPluginService) activate(root string) {
 	s.auth.clear()
