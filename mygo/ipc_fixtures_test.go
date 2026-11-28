@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -46,9 +46,8 @@ var ipcOptionalKeys = map[string]bool{
 	"documentId": true, "documentType": true, "hasChildren": true,
 }
 
-// ipcShape 只保留字段名与 JSON 类型；数组以第一个元素为代表。
-func ipcShape(v any) string {
-	switch x := v.(type) {
+func ipcKind(v any) string {
+	switch v.(type) {
 	case nil:
 		return "null"
 	case bool:
@@ -58,25 +57,78 @@ func ipcShape(v any) string {
 	case string:
 		return "string"
 	case []any:
-		if len(x) == 0 {
-			return "[]"
-		}
-		return "[" + ipcShape(x[0]) + "]"
+		return "array"
 	case map[string]any:
-		keys := make([]string, 0, len(x))
-		for k := range x {
-			if !ipcOptionalKeys[k] {
-				keys = append(keys, k)
-			}
-		}
-		sort.Strings(keys)
-		parts := make([]string, 0, len(keys))
-		for _, k := range keys {
-			parts = append(parts, k+":"+ipcShape(x[k]))
-		}
-		return "{" + strings.Join(parts, ",") + "}"
+		return "object"
 	}
 	return "?"
+}
+
+// ipcDiff 逐层比较宿主返回与录制的 JSON 类型和字段名，返回第一处差异，一致则返回空串。
+// omitempty 字段可以在任一侧缺席，但两侧都有时类型必须一致；数组逐个元素比较，任一侧为空则只确认两侧都是数组。
+func ipcDiff(host, fixture any, path string) string {
+	if ipcKind(host) != ipcKind(fixture) {
+		return path + ": host " + ipcKind(host) + ", fixture " + ipcKind(fixture)
+	}
+	switch h := host.(type) {
+	case map[string]any:
+		f := fixture.(map[string]any)
+		for k, hv := range h {
+			fv, present := f[k]
+			if !present {
+				if ipcOptionalKeys[k] {
+					continue
+				}
+				return path + "." + k + ": missing in fixture"
+			}
+			if d := ipcDiff(hv, fv, path+"."+k); d != "" {
+				return d
+			}
+		}
+		for k := range f {
+			if _, present := h[k]; !present && !ipcOptionalKeys[k] {
+				return path + "." + k + ": missing in host"
+			}
+		}
+	case []any:
+		f := fixture.([]any)
+		for i := 0; i < len(h) && i < len(f); i++ {
+			if d := ipcDiff(h[i], f[i], path+"["+strconv.Itoa(i)+"]"); d != "" {
+				return d
+			}
+		}
+	}
+	return ""
+}
+
+func TestIPCDiffRejectsTypeDrift(t *testing.T) {
+	parse := func(raw string) any {
+		var v any
+		if err := json.Unmarshal([]byte(raw), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for name, test := range map[string]struct{ host, fixture string }{
+		"later entry changes type":     {`[{"id":"a"},{"id":"b"}]`, `[{"id":"a"},{"id":2}]`},
+		"optional field changes type":  {`{"id":"a","url":"x"}`, `{"id":"a","url":1}`},
+		"empty host array vs object":   {`[]`, `{}`},
+		"missing required field":       {`{"id":"a","name":"n"}`, `{"id":"a"}`},
+		"extra required fixture field": {`{"id":"a"}`, `{"id":"a","name":"n"}`},
+	} {
+		if ipcDiff(parse(test.host), parse(test.fixture), "$") == "" {
+			t.Errorf("%s: drift not detected", name)
+		}
+	}
+	for name, test := range map[string]struct{ host, fixture string }{
+		"optional field absent on one side": {`{"id":"a"}`, `{"id":"a","url":"x"}`},
+		"empty host array":                  {`[]`, `[{"id":"a"}]`},
+		"same shape":                        {`[{"id":"a","url":"x"}]`, `[{"id":"b","url":"y"}]`},
+	} {
+		if d := ipcDiff(parse(test.host), parse(test.fixture), "$"); d != "" {
+			t.Errorf("%s: unexpected difference %s", name, d)
+		}
+	}
 }
 
 func ipcNormalize(t *testing.T, v any) any {
@@ -98,9 +150,8 @@ func expectIPCShape(t *testing.T, label string, got any, want json.RawMessage) {
 	if err := json.Unmarshal(want, &wantValue); err != nil {
 		t.Fatal(err)
 	}
-	gs, ws := ipcShape(ipcNormalize(t, got)), ipcShape(wantValue)
-	if gs != ws && gs != "[]" {
-		t.Errorf("%s: fixture shape differs from the native host\n  host:    %s\n  fixture: %s", label, gs, ws)
+	if d := ipcDiff(ipcNormalize(t, got), wantValue, "$"); d != "" {
+		t.Errorf("%s: fixture shape differs from the native host: %s", label, d)
 	}
 }
 
@@ -118,9 +169,15 @@ func TestIPCFixturesCallRealHostMethods(t *testing.T) {
 	if start < 0 {
 		t.Fatal("DirectoryCall not found")
 	}
+	body := string(src)[start:]
+	if end := strings.Index(body[1:], "\nfunc "); end >= 0 {
+		body = body[:end+1]
+	}
 	handled := map[string]bool{}
-	for _, m := range regexp.MustCompile(`case "(\w+)":`).FindAllStringSubmatch(string(src)[start:], -1) {
-		handled[m[1]] = true
+	for _, clause := range regexp.MustCompile(`(?m)^\tcase (.*):$`).FindAllStringSubmatch(body, -1) {
+		for _, label := range regexp.MustCompile(`"(\w+)"`).FindAllStringSubmatch(clause[1], -1) {
+			handled[label[1]] = true
+		}
 	}
 	files, _ := filepath.Glob(filepath.Join("..", "test", "fixtures", "ipc", "*.json"))
 	if len(files) == 0 {
@@ -238,6 +295,8 @@ func TestIPCFixtureReferenceDirsShapes(t *testing.T) {
 	app.references = []string{ext}
 	expectIPCShape(t, "ReferenceDirs", app.ReferenceDirs(), steps[2].Res)
 	expectIPCShape(t, "RemoveReferenceDir", app.RemoveReferenceDir(ext), steps[3].Res)
+	app.references = nil
+	expectIPCShape(t, "ReferenceDirs", app.ReferenceDirs(), steps[4].Res)
 }
 
 func TestIPCFixtureResolveImages(t *testing.T) {

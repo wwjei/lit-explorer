@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -292,7 +293,7 @@ func TestDirectoryCatalogContract(t *testing.T) {
 	// 换一组 origin、路径和 JSON 字段，证明宿主没有写死某个服务的协议。
 	custom := manifest()
 	p := custom["providers"].([]any)[0].(map[string]any)
-	p["id"], p["name"], p["apiOrigin"] = "fixture-provider", "示例插件", "https://api.example.com"
+	p["id"], p["name"], p["apiOrigin"] = "fixture-provider", "示例插件", "https://api.custom.example"
 	p["documentHosts"] = []any{"docs.example.com"}
 	p["success"] = map[string]any{"field": "status", "value": "ok"}
 	list, details := p["list"].(map[string]any), p["details"].(map[string]any)
@@ -306,7 +307,7 @@ func TestDirectoryCatalogContract(t *testing.T) {
 	}
 	s.activate("/generic")
 	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
-		if !strings.HasPrefix(req.URL.String(), "https://api.example.com/v1/folders/root/items") {
+		if !strings.HasPrefix(req.URL.String(), "https://api.custom.example/v1/folders/root/items") {
 			t.Errorf("plugin API path not honored: %s", req.URL)
 		}
 		return dpResponse(200, `{"status":"ok","payload":{"nodes":[{"id":"example","label":"通用节点","kind":"folder"}],"more":false}}`), nil
@@ -449,6 +450,9 @@ func TestDirectoryCacheLifecycleParity(t *testing.T) {
 	cursor.Store("next-page")
 	var hold atomic.Bool
 	started, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
 	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		query := req.URL.Query()
@@ -458,7 +462,10 @@ func TestDirectoryCacheLifecycleParity(t *testing.T) {
 		if query.Get("page_token") != "" {
 			if hold.CompareAndSwap(true, false) {
 				close(started)
-				<-release
+				select {
+				case <-release:
+				case <-req.Context().Done():
+				}
 			}
 			return dpResponse(200, string(fixtures["lastPage"])), nil
 		}
@@ -536,7 +543,7 @@ func TestDirectoryCacheLifecycleParity(t *testing.T) {
 	if _, err = list("root", "", true); err != nil {
 		t.Fatal(err)
 	}
-	close(release)
+	unblock()
 	if got := waitWorkspace(t, stale); got != "SUPERSEDED" {
 		t.Fatalf("a page requested before the refresh must not rebuild the cache: %q", got)
 	}

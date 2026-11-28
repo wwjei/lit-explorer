@@ -115,6 +115,10 @@ func TestNormalizeWebURL(t *testing.T) {
 		"http://a.example:8080":       "http://a.example:8080/",
 		"https://a.example/doc?x=1#h": "https://a.example/doc?x=1#h",
 		"https://a.example?x=1":       "https://a.example/?x=1",
+		"https://a.example/#100%":     "https://a.example/#100%",
+		"https://a.example/a%b/c%2":   "https://a.example/a%b/c%2",
+		"https://a.example/#100%25":   "https://a.example/#100%25",
+		"https://a.example/x%20y?q=%": "https://a.example/x%20y?q=%",
 	} {
 		if got := normalizeWebURL(in); got != want {
 			t.Errorf("normalizeWebURL(%q) = %q, want %q", in, got, want)
@@ -128,6 +132,9 @@ func TestNormalizeWebURL(t *testing.T) {
 		"https://user:pass@a.example/", "https://a.example/\tfoo", "https://a.example/\nfoo",
 		"https://a.example\\@evil.example/", "http:", "http://", "//a.example/", "a.example",
 		"https://a.example/" + strings.Repeat("x", maxURLChars),
+		"https://a%b.example/", "https://a.example:8%0/", "https://a.example/" + lonePercentMark,
+		// 输入未超限，但规范化（百分号转义）后超限：不能放行一个下次读取就会被拒绝的地址
+		"https://a.example/" + strings.Repeat("中", 230),
 	} {
 		if got := normalizeWebURL(in); got != "" {
 			t.Errorf("normalizeWebURL(%q) = %q, want rejection", in, got)

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,14 +16,7 @@ type directoryRoundTrip func(*http.Request) (*http.Response, error)
 func (fn directoryRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
 func TestDirectoryPluginDriveContract(t *testing.T) {
 	isolateState(t)
-	bytes, err := os.ReadFile("testdata/directory-drive.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixtures map[string]json.RawMessage
-	if err := json.Unmarshal(bytes, &fixtures); err != nil {
-		t.Fatal(err)
-	}
+	fixtures := dpFixtures(t)
 	s := dpNewService()
 	s.activate("project-a")
 	calls := 0
@@ -132,12 +124,7 @@ func TestDirectoryPluginDriveContract(t *testing.T) {
 
 func TestDirectoryPluginDocumentAndWiki(t *testing.T) {
 	isolateState(t)
-	data, err := os.ReadFile("testdata/directory-drive.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtures := map[string]json.RawMessage{}
-	json.Unmarshal(data, &fixtures)
+	fixtures := dpFixtures(t)
 	s := dpNewService()
 	s.activate("specific")
 	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
@@ -196,14 +183,7 @@ func TestDirectoryPluginDocumentAndWiki(t *testing.T) {
 
 func TestDirectoryFolderCacheRefresh(t *testing.T) {
 	isolateState(t)
-	bytes, err := os.ReadFile("testdata/directory-drive.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixtures := map[string]json.RawMessage{}
-	if err := json.Unmarshal(bytes, &fixtures); err != nil {
-		t.Fatal(err)
-	}
+	fixtures := dpFixtures(t)
 	s := dpNewService()
 	s.activate("cache")
 	var calls atomic.Int32

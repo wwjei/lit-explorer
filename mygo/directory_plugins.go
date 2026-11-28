@@ -782,7 +782,7 @@ func (s *directoryPluginService) connectWithSeq(input map[string]any, expectedSe
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if seq != s.seq {
+	if seq != s.seq || ctx.Err() != nil {
 		cancel()
 		return nil, fmt.Errorf("SUPERSEDED")
 	}

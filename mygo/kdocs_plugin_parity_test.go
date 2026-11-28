@@ -166,8 +166,17 @@ func TestKdocsDirectoryParity(t *testing.T) {
 		if r.scheme != "https" {
 			t.Fatalf("fixed HTTPS endpoints only: %v", r)
 		}
-		if r.host == "mcp-center.wps.cn" && !allowed[r.tool] {
-			t.Fatalf("only the four read tools may be called: %s", r.tool)
+		switch r.host {
+		case "mcp-center.wps.cn":
+			if !allowed[r.tool] {
+				t.Fatalf("only the four read tools may be called: %s", r.tool)
+			}
+		case "api.wps.cn":
+			if r.tool != "" {
+				t.Fatalf("authorization host must not receive directory tools: %s", r.tool)
+			}
+		default:
+			t.Fatalf("unexpected host %q", r.host)
 		}
 	}
 	if err := s.client.CheckRedirect(nil, nil); err == nil {

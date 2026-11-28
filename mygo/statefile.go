@@ -422,6 +422,11 @@ func normalizeWebURL(raw string) string {
 			return ""
 		}
 	}
+	// 浏览器把路径与片段里不成转义的 % 当字面量保留，net/url 会拒绝；解析前先换成占位符，输出时还原。
+	if strings.Contains(s, lonePercentMark) {
+		return ""
+	}
+	s = markLonePercents(s)
 	u, err := url.Parse(s)
 	if err != nil || u.Opaque != "" || u.User != nil {
 		return ""
@@ -431,7 +436,7 @@ func normalizeWebURL(raw string) string {
 		return ""
 	}
 	host := strings.ToLower(u.Hostname())
-	if host == "" {
+	if host == "" || strings.Contains(host, lonePercentMark) || strings.Contains(u.Port(), lonePercentMark) {
 		return ""
 	}
 	if strings.Contains(host, ":") {
@@ -455,7 +460,26 @@ func normalizeWebURL(raw string) string {
 	if u.Fragment != "" {
 		out += "#" + u.EscapedFragment()
 	}
+	out = strings.ReplaceAll(out, lonePercentMark, "%")
+	if utf8.RuneCountInString(out) > maxURLChars {
+		return ""
+	}
 	return out
+}
+
+const lonePercentMark = "~lonepct~"
+
+func markLonePercents(s string) string {
+	isHex := func(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && !(i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2])) {
+			b.WriteString(lonePercentMark)
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // webHost 是名称留空时的默认名：去掉 www. 的主机名。

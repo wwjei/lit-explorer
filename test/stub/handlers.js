@@ -91,7 +91,8 @@ function substitute(value, subst) {
  *
  * 录制里改变状态的调用（connect、remove、AddReferenceDir……）与 marker 是「事件」，
  * 每个事件把宿主状态推进一版；只读调用（mounts、providers、list、details、open、ReferenceDirs）
- * 取当前版本里最近一次同参数的录制结果。事件按顺序消费，超出录制次数时重复最后一次
+ * 取当前版本里最近一次同参数的录制结果，不会返回尚未发生的事件之后的数据。
+ * 事件只能按录制顺序逐个消费（下一个未消费的事件才可能匹配），消费完后重复最后一次
  * （轮询次数不固定）。对不上任何录制的调用返回 STUB_UNMATCHED 并记入 calls。
  */
 function replay(ipcMain, steps, options) {
@@ -127,13 +128,9 @@ function replay(ipcMain, steps, options) {
         if (version[i] <= current && isReadOnly(recorded[i]) && matches(recorded[i], call, method, args)
           && (index < 0 || version[i] > version[index])) index = i;
       }
-      for (let i = 0; i < recorded.length && index < 0; i++) {
-        if (isReadOnly(recorded[i]) && matches(recorded[i], call, method, args)) index = i;
-      }
     } else {
-      for (let i = 0; i < recorded.length && index < 0; i++) {
-        if (!consumed.has(i) && !isReadOnly(recorded[i]) && matches(recorded[i], call, method, args)) index = i;
-      }
+      const next = recorded.findIndex((step, i) => !consumed.has(i) && !isReadOnly(step));
+      if (next >= 0 && matches(recorded[next], call, method, args)) index = next;
       if (index < 0) {
         for (let i = recorded.length - 1; i >= 0 && index < 0; i--) {
           if (consumed.has(i) && matches(recorded[i], call, method, args)) index = i;
