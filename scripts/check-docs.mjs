@@ -8,6 +8,7 @@
  *      交给 CI 发现比等下次照着死链找文件便宜。
  *   3. CODEMAP.md 里写的渲染层脚本加载顺序与 src/renderer/index.html 一致——
  *      那行顺序是手写的，脚本互相依赖 window.PV 的初始化先后，写错了会误导改动。
+ *   4. 文档里写的 `npm run <名字>` 都是 package.json 里真实存在的脚本（docs/audits 是历史记录，不查）。
  *
  * 只检查 `.md`，不做锚点校验（界面里的 Markdown 渲染器不生成标题 id，锚点本来就不生效）。
  *
@@ -64,7 +65,7 @@ for (const abs of walkMd(path.join(root, 'docs'))) {
 const scan = [
   ...INDEXES.map((name) => path.join(root, name)),
   ...['PENDING.md', 'further_notes.md', 'FEATURES.md', 'README.md', 'README.en.md',
-    'CONTRIBUTING.md', 'SECURITY.md'].map((name) => path.join(root, name)),
+    'CONTRIBUTING.md', 'SECURITY.md', 'mygo/README.md'].map((name) => path.join(root, name)),
   ...walkMd(path.join(root, 'docs'))
 ];
 
@@ -107,6 +108,16 @@ if (!orderLine) {
   if (documented.join(' → ') !== htmlOrder.join(' → ')) {
     errors.push('CODEMAP.md 的脚本加载顺序与 src/renderer/index.html 不一致\n    CODEMAP:    ' +
       documented.join(' → ') + '\n    index.html: ' + htmlOrder.join(' → '));
+  }
+}
+
+/* ---- 4. npm 脚本名 ---- */
+const scripts = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts;
+for (const abs of scan) {
+  const from = rel(abs);
+  if (from.startsWith('docs/audits/')) continue;
+  for (const m of fs.readFileSync(abs, 'utf8').matchAll(/npm run ([A-Za-z0-9:_-]+)/g)) {
+    if (!(m[1] in scripts)) errors.push(from + '：npm run ' + m[1] + ' 不在 package.json 的 scripts 里');
   }
 }
 

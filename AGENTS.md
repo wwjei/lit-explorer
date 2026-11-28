@@ -27,7 +27,7 @@ Electron 仅用于开发期界面测试，宿主由 `test/stub/` 的内存桩代
 ## 红线
 
 1. 改 npm 依赖同步 package-lock.json；改 Go 依赖同步 go.sum。
-2. `src/renderer/vendor/`、`build/icons/`、`build/notices/`、`mygo/frontend/` 是生成物，勿手改或提交。
+2. `src/renderer/vendor/`、`build/icons/`、`mygo/frontend/` 是生成物，勿手改或提交。
 3. 发布仅由 CI 完成；只构建 Lit Explorer 安装包与便携包，不恢复其他产品宿主。
 4. 用户明确要求才打标签；发版前清空 PENDING 中的未完成条目，按发版说明测试。
 5. 新文档、组件或测试更新索引。`npm run check:docs` 必须通过。

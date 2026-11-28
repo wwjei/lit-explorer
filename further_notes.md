@@ -24,8 +24,7 @@
 
 ### N5 · 自动更新
 
-`electron-builder` 已经在为 NSIS 目标生成 `app-update.yml` 与 `.blockmap`，但应用里没接
-`electron-updater`，等于白生成。
+产品（NSIS 安装包 / macOS dmg）目前没有自动更新，用户需手动下载新版。
 
 两个前置条件，都要先定：
 

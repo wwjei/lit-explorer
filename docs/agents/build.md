@@ -6,7 +6,7 @@
 ## 生成物
 
 `npm run build` 生成图标、高亮 Worker 和 Office 预览 IIFE。
-`src/renderer/vendor/`、`build/icons/`、`build/notices/`、`mygo/frontend/` 不手改、不提交。
+`src/renderer/vendor/`、`build/icons/`、`mygo/frontend/` 不手改、不提交。
 
 渲染器普通脚本使用 IIFE + `window.PV`，加载顺序由 `index.html` 决定。
 正文分派在 preview-body，窗格生命周期与布局在 pane，查找在 find，项目与 picker 在 projects，

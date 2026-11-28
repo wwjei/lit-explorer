@@ -9,7 +9,6 @@
   "scripts": {
     "build": "npm run icons && node scripts/build-renderer.mjs",
     "icons": "node scripts/build-icons.mjs",
-    "notices": "node mygo/stage-frontend.mjs",
     "audit": "node scripts/audit-report.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:bridge": "node scripts/check-bridge.mjs",
