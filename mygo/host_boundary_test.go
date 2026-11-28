@@ -118,7 +118,7 @@ func TestAuthorizedRootBoundary(t *testing.T) {
 
 	inside := filepath.Join(f.ws, "inside.txt")
 	want, _ := filepath.EvalSymlinks(inside)
-	if got, err := assertAllowed(inside); err != nil || got != want {
+	if got, err := assertAllowed(inside); err != nil || pathKey(got) != pathKey(want) {
 		t.Errorf("assertAllowed = %q, %v; want real path %q", got, err, want)
 	}
 	if runtime.GOOS == "windows" {

@@ -120,6 +120,14 @@ func mimeFor(path string) string {
 	return "application/octet-stream"
 }
 
+// Windows 的 junction 在 Go 里表现为 ModeIrregular，同样要当作链接对待。
+var linkModes = func() fs.FileMode {
+	if runtime.GOOS == "windows" {
+		return os.ModeSymlink | os.ModeIrregular
+	}
+	return os.ModeSymlink
+}()
+
 func realPath(target string) (string, error) {
 	abs, err := filepath.Abs(target)
 	if err != nil {
@@ -130,6 +138,7 @@ func realPath(target string) (string, error) {
 	for {
 		real, err := filepath.EvalSymlinks(probe)
 		if err == nil {
+			real = resolveMountPoints(real)
 			for i := len(tail) - 1; i >= 0; i-- {
 				real = filepath.Join(real, tail[i])
 			}
@@ -297,7 +306,7 @@ func listDir(dir string) (string, []entry, error) {
 		if !isDir {
 			e.Kind = kindFor(d.Name())
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		if d.Type()&linkModes != 0 {
 			e.Link = true
 			links = append(links, len(entries))
 		}
