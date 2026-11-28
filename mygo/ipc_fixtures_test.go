@@ -174,7 +174,7 @@ func TestIPCFixturesCallRealHostMethods(t *testing.T) {
 		body = body[:end+1]
 	}
 	handled := map[string]bool{}
-	for _, clause := range regexp.MustCompile(`(?m)^\tcase (.*):$`).FindAllStringSubmatch(body, -1) {
+	for _, clause := range regexp.MustCompile(`(?m)^\tcase (.*):\r?$`).FindAllStringSubmatch(body, -1) {
 		for _, label := range regexp.MustCompile(`"(\w+)"`).FindAllStringSubmatch(clause[1], -1) {
 			handled[label[1]] = true
 		}
