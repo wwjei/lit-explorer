@@ -1,18 +1,23 @@
 'use strict';
 
 /**
- * 需要 Electron 的用例。窗口只开一次；段内等待一律等界面真的进入预期状态，
- * 不再用固定 sleep 凑时间。迭代时用 --only 挑相关的那一段跑，别整跑。
+ * 需要 Electron 的界面用例。Electron 只是一个 DOM 测试台：宿主是 test/stub 里的
+ * 内存桩，window.pv 由产品用的 mygo/bridge.js 生成，通道名就是 Go 宿主的 App 方法名。
+ * 路径授权、pv:// 边界、SVG 保存冲突、工作区切换、云目录鉴权与缓存等宿主规则
+ * 由 mygo/*_test.go 验证，这里只验证界面拿到这些结果后的行为。
+ * 段内等待一律等界面真的进入预期状态，不用固定 sleep 凑时间；
+ * 迭代时用 --only 挑相关的那一段跑，别整跑。
  *
- *   proto  pv:// 协议边界（工作区内 200、区外与经链接指向区外 403）
- *   U1     预览地址带文件版本（保存后 URL 变化，查询串不影响协议取文件）
  *   S1     不可信 docx 不执行脚本（altChunk / 超链接）
- *   S4     渲染进程不能自行扩大授权根（workspace:open 只认主进程给过的目录）
  *   C1     加载完成前固定，固定列不能停在加载态
  *   C2     旧文档解析失败不覆盖新文件的预览
  *   C3     高亮 Worker 并发初始化不丢语言
  *   C4     重新读取时晚到的旧响应不能覆盖新内容
- *   M1     Markdown 图片：相对地址走 pv://，越界与缺失落成占位
+ *   M1     Markdown 图片：宿主解析出的地址渲染，越界与缺失落成占位
+ *   M2     Markdown 元数据与本地链接导航
+ *   R2     外部参考目录快捷访问、预览与移除（回放 r2 录制）
+ *   D1–D4  云目录：飞书文件夹 / Wiki、浏览器授权、金山、右键刷新（回放 d1–d4 录制）
+ *   R1     全局刷新只重读变化的预览
  *   F1     预览内查找（命中、切到不支持查找的列时自动关、固定时跟过去）
  *   F2     代码块异步高亮后查找命中不丢
  *   P1     图片列（连续预览列出同目录图片、缩放档位、切到非图片时退出）
@@ -22,13 +27,12 @@
  *   P5     切到别的项目再回来：固定列、列宽、分屏比例与模式都按项目恢复
  *   P6     关掉的临时预览列不会因为切项目被重新打开
  *   E1     SVG 编辑：改字、拖动、矩形缩放、删除（连框内文字）、撤销与自动保存
- *   E2     SVG 保存边界：只写工作区内已存在的 .svg，版本冲突不覆盖
  *   E3     含脚本 / 事件属性 / javascript: 链接的 SVG 只读显示，不执行也不保存
  *   E4     真实鼠标双击文字能打开输入框（指针捕获不能吞掉 dblclick）
- *   W2     网页读剪贴板按站点询问一次，允许后本次运行不再问
- *   W1     网页视图只接受 http(s)，移出同步列表即销毁
- *   L1–L4 窗格终态、SVG 保存与取消、导航代次、遮挡及图标选择归属
- *   S6     并发切换工作区只留一个授权根
+ *   L1–L4  窗格终态、SVG 保存与取消、导航代次、遮挡及图标选择归属
+ *
+ * 不在这里测的：网页视图（WebView2 子视图）、剪贴板读取询问等原生行为，
+ * 只能由 Windows / macOS 上的原生探针验证，见 docs/agents/verify.md。
  *
  * 跑法：npm run test:integration                        全跑
  *       npm run test:integration -- --only=C4           只跑一段
@@ -40,16 +44,13 @@
  */
 
 const electron = require('electron');
-const { app, BrowserWindow, protocol, ipcMain, net, session, dialog, clipboard } = electron;
+const { app, BrowserWindow, ipcMain } = electron;
 const fs = require('node:fs');
 const path = require('node:path');
-const http = require('node:http');
-const vm = require('node:vm');
 const JSZip = require('jszip');
-const { ROOT, TMP, run, ok, eq, eqJson, done, freshDir, linkDir } = require('./helpers.cjs');
+const { ROOT, TMP, run, ok, eq, eqJson, done, freshDir } = require('./helpers.cjs');
+const stub = require('./stub/handlers.js');
 
-const fsApi = require(path.join(ROOT, 'test/host/fs-api.js'));
-const webViews = require(path.join(ROOT, 'test/host/web-views.js'));
 app.setPath('userData', path.join(TMP, 'user-data'));
 
 /** 各用例里人为注入的延迟，集中在这里便于调整；它们是竞态用例的机制，不要为提速随意缩短 */
@@ -99,59 +100,23 @@ const PAGE_WAIT_FOR = `window.waitFor = async (fn, timeout) => {
 };
 void 0;`;
 
-/**
- * 把 main.js 载入沙箱，只为了拿 registerPreviewProtocol / toPreviewUrl。
- * 除 app 之外都用真的 electron 模块：main.js 里多引用一个模块（Menu、shell…）
- * 也不会让这里炸。app 是假的，避免真的开窗、抢单实例锁。
- */
-function loadMainModule() {
-  const fakeApp = {
-    requestSingleInstanceLock: () => false,
-    whenReady: () => ({ then: () => {} }),
-    on: () => {},
-    quit: () => {},
-    setPath: () => {},
-    getPath: () => TMP,
-    getVersion: () => '0.0.0'
-  };
-  // registerIpc 注册的处理函数收到这里：测试要直接调用真实的那个实现，
-  // 而不是在测试里重写一份（那样就测不到接线了）。
-  const recorder = { handlers: {}, handle(channel, fn) { this.handlers[channel] = fn; } };
-  const ctx = {
-    require: (n) => (n === 'electron' ? Object.assign({}, electron, { app: fakeApp, ipcMain: recorder })
-      : n === './fs-api' ? fsApi
-        : n === './state-sanitize' ? require(path.join(ROOT, 'test/host/state-sanitize.js'))
-          : n === './protected-credentials' ? require(path.join(ROOT, 'test/host/protected-credentials.js'))
-          : n === './directory-plugins' ? require(path.join(ROOT, 'test/host/directory-plugins.js'))
-          : n === './reference-dirs' ? require(path.join(ROOT, 'test/host/reference-dirs.js'))
-          : n === './web-url' ? require(path.join(ROOT, 'test/host/web-url.js'))
-            : n === '../../src/shared/contracts' ? require(path.join(ROOT, 'src/shared/contracts.js'))
-              : n === './web-views' ? {
-                attachWindow: () => {},
-                sync: () => {},
-                reload: () => false,
-                destroyAll: () => {}
-              }
-                : n === './store' ? { load: async () => ({}), patch: async () => ({}) }
-                  : require(n)),
-    process: process,
-    __dirname: path.join(ROOT, 'test/host'),
-    URL, Response, console, setTimeout, clearTimeout
-  };
-  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'test/host/main.js'), 'utf8'), ctx, { filename: 'main.js' });
-  ctx.registerIpc();
-  ctx.handlers = recorder.handlers;
-  /** 测试用假窗口：openWorkspace 会调 setTitle / webContents.send */
-  ctx.setWindow = (w) => { ctx.__testWin = w; vm.runInContext('win = __testWin;', ctx); };
-  return ctx;
+/** 条件等待：fn 返回真值就继续，超时才失败 */
+async function waitUntil(fn, label, timeout) {
+  const end = Date.now() + (timeout || 8000);
+  while (!fn()) {
+    if (Date.now() > end) throw new Error('waitUntil timeout: ' + label);
+    await sleep(10);
+  }
 }
 
-// main.js 顶层会调用 protocol.registerSchemesAsPrivileged，必须在 app ready 之前执行
-const mainCtx = loadMainModule();
+/** test/fixtures/ipc 里录制的宿主交互；mygo/ipc_fixtures_test.go 保证它们与真实 App 的输出同形 */
+function ipcFixture(name) {
+  return JSON.parse(fs.readFileSync(path.join(ROOT, 'test', 'fixtures', 'ipc', name), 'utf8')).steps;
+}
 
 /* ---------------- 按需准备：只跑一段时不为别的段落白付开销 ---------------- */
 
-/** 工作区夹具 + 协议注册，被选中的段落第一次用到时才做 */
+/** 工作区夹具，被选中的段落第一次用到时才做 */
 let prepPromise = null;
 function prepare() {
   if (!prepPromise) {
@@ -160,10 +125,7 @@ function prepare() {
       const outside = freshDir('outside');
       fs.writeFileSync(path.join(outside, 'marker.txt'), 'OUTSIDE');
       fs.writeFileSync(path.join(ws, 'inside.txt'), 'INSIDE');
-      const linked = linkDir(outside, path.join(ws, 'linked'));
-      await fsApi.allowRoot(ws);
-      mainCtx.registerPreviewProtocol();
-      return { ws: ws, outside: outside, linked: linked };
+      return { ws: ws, outside: outside };
     })();
   }
   return prepPromise;
@@ -175,24 +137,12 @@ let createdWin = null;
 function renderer() {
   if (!winPromise) {
     winPromise = (async () => {
-      ipcMain.handle('app:get-state', () => ({}));
-      ipcMain.handle('app:set-state', () => ({}));
-      // 预览变更监测每 5 s 会 stat 一次当前预览；测试里没有真实文件，固定返回同一版本
-      ipcMain.handle('directories:call', (_e, method) => ({value: method === 'mounts' || method === 'providers' ? [] : true}));
-      ipcMain.handle('references:list', () => []);
-      ipcMain.handle('fs:stat', () => ({ size: 0, mtime: 0 }));
-      ipcMain.handle('window:is-maximized', () => false);
-      // SVG 编辑保存默认返回成功；E1 会换成能记录内容的桩
-      ipcMain.handle('fs:write-svg', () => ({ ok: true, size: 0, mtime: 0 }));
-      // 网页视图的接线：渲染进程会同步调用，测试里不真的开子视图
-      ipcMain.handle('web:sync', () => ({ ok: true }));
-      ipcMain.handle('web:reload', () => ({ ok: true }));
-      ipcMain.handle('web:open-external', () => ({ ok: true }));
+      stub.install(ipcMain);
       createdWin = new BrowserWindow({
         show: false,
         webPreferences: {
-          preload: path.join(ROOT, 'test/host/preload.js'),
-          sandbox: true, contextIsolation: true, nodeIntegration: false
+          preload: path.join(ROOT, 'test/stub/preload.js'),
+          sandbox: false, contextIsolation: true, nodeIntegration: false
         }
       });
       await createdWin.loadFile(path.join(ROOT, 'src/renderer/index.html'));
@@ -207,15 +157,18 @@ function renderer() {
 let stubbedEntries = [];
 function stubList(ws, entries) {
   stubbedEntries = entries.slice();
-  ipcMain.removeHandler('fs:list');
-  ipcMain.handle('fs:list', () => ({ entries: entries.map((e) => ({
+  stub.handle(ipcMain, 'list', () => ({ entries: entries.map((e) => ({
     name: e, path: path.join(ws, e), isDir: false, kind: e.slice(e.lastIndexOf('.') + 1)
   })) }));
 }
 
 function stubRead(fn) {
-  ipcMain.removeHandler('fs:read');
-  ipcMain.handle('fs:read', fn);
+  stub.handle(ipcMain, 'read', fn);
+}
+
+/** 让页面知道工作区已打开（对应 Go 宿主的 pv:open-root 事件） */
+function openWorkspace(dir) {
+  createdWin.webContents.send('pv:open-root', dir);
 }
 
 /** 一份带 HTML altChunk、javascript: 与「java<TAB>script:」超链接的 docx */
@@ -231,13 +184,6 @@ async function maliciousDocx() {
 }
 
 async function main() {
-  await run('proto', 'pv:// 协议 · 工作区边界', async () => {
-    const f = await prepare();
-    const status = (p) => net.fetch(mainCtx.toPreviewUrl(p)).then((r) => r.status);
-    eq('工作区内的文件 200', await status(path.join(f.ws, 'inside.txt')), 200);
-    eq('工作区外的文件 403', await status(path.join(f.outside, 'marker.txt')), 403);
-    if (f.linked) eq('经链接指向工作区外的文件 403', await status(path.join(f.ws, 'linked', 'marker.txt')), 403);
-  });
 
   await run('S1', '不可信 docx 不执行脚本', async () => {
     await prepare();
@@ -279,49 +225,12 @@ async function main() {
     eq('制表符混淆的脚本没有执行', s1.tabExecuted, 'undefined');
   });
 
-  await run('U1', '预览地址带文件版本，保存后 URL 会变化', async () => {
-    const f = await prepare();
-    const file = path.join(f.ws, 'versioned.svg');
-    fs.writeFileSync(file, '<svg xmlns="http://www.w3.org/2000/svg"/>');
-
-    const first = await mainCtx.handlers['fs:preview-url'](null, file);
-    ok('地址带文件版本', !!(first && first.url) && /[?&]v=\d+-\d+$/.test(first.url), first);
-    eq('带版本号的地址仍能读到文件', (await net.fetch(first.url)).status, 200);
-
-    fs.writeFileSync(file, '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
-    const second = await mainCtx.handlers['fs:preview-url'](null, file);
-    ok('文件变化后 URL 也跟着变', second && second.url !== first.url, { first, second });
-  });
-
-  await run('S4', '渲染进程不能自行扩大授权根', async () => {
-    await prepare();
-    const runPage = await renderer();
-    // 把真实的 workspace:open 接到测试进程的 ipcMain 上，让渲染进程真调一次，
-    // 这样测的是接线而不是测试里另写的一份实现
-    ipcMain.handle('workspace:open', mainCtx.handlers['workspace:open']);
-
-    const denied = await runPage(`pv.openRoot(${JSON.stringify(path.join(ROOT, 'docs'))})
-      .then((r) => r, (e) => ({ threw: String((e && e.message) || e) }))`);
-    eq('渲染进程打不开主进程没给过的目录', denied && denied.error, 'NOT_OFFERED');
-
-    // 主进程给过的目录要能过这道检查（后面报错是因为测试里没有窗口对象，与检查无关）
-    const sample = mainCtx.handlers['workspace:sample']();
-    let allowed;
-    try {
-      allowed = await mainCtx.handlers['workspace:open'](null, sample);
-    } catch (err) {
-      allowed = { threw: String((err && err.message) || err) };
-    }
-    ok('主进程给过的目录不会被这道检查挡住',
-      !allowed || allowed.error !== 'NOT_OFFERED', allowed);
-  });
-
   await run('C1', '加载完成前固定，固定列不能停在加载态', async () => {
     const f = await prepare();
     const runPage = await renderer();
     stubList(f.ws, ['slow.md']);
     stubRead(async () => { await sleep(DELAY.read); return { text: 'LOADED_MARKER', size: 13 }; });
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const c1 = await runPage(`(async()=>{
       document.querySelector('.row').click();
@@ -341,12 +250,11 @@ async function main() {
     const runPage = await renderer();
     stubList(f.ws, ['bad.docx', 'good.md']);
     stubRead(() => ({ text: 'NEW_PREVIEW', size: 11 }));
-    ipcMain.removeHandler('fs:read-bytes');
-    ipcMain.handle('fs:read-bytes', () => ({ data: new Uint8Array([1, 2, 3]) }));
+    stub.handle(ipcMain, 'readBytes', () => ({ data: Buffer.from([1, 2, 3]).toString('base64') }));
     // docx 解析器现在按需加载；先把它取进来，下面的桩才装在真正的模块上
     await runPage('(async()=>{ await PV.body.loadDocPreview(); })()');
     await runPage(`void(PV.docpreview.renderDocx=async()=>{await new Promise(r=>setTimeout(r,${DELAY.parse}));window.__oldDocFailed=1; throw new Error('OLD_DOC_FAILURE')})`);
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const c2 = await runPage(`(async()=>{
       const rows=[...document.querySelectorAll('.row')];
@@ -394,7 +302,7 @@ async function main() {
       await sleep(mine === 1 ? DELAY.read : DELAY.fast);
       return { text: mine === 1 ? 'OLD_CONTENT' : 'LATEST_CONTENT', size: 13 };
     });
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const c4 = await runPage(`(async()=>{
       const t0=Date.now();
@@ -411,18 +319,15 @@ async function main() {
     ok('旧响应晚到时仍是新内容', c4.after.indexOf('LATEST_CONTENT') >= 0, c4.after);
   });
 
-  await run('M1', 'Markdown 图片：相对地址渲染，越界与缺失落成占位', async () => {
+  await run('M1', 'Markdown 图片：宿主解析出的地址渲染，越界与缺失落成占位', async () => {
     const f = await prepare();
-    // 前面的段可能切过工作区（S4 会打开示例项目），这里把夹具重新登记回来
-    await fsApi.allowRoot(f.ws);
     const runPage = await renderer();
-    const figures = path.join(f.ws, 'figures');
-    fs.mkdirSync(figures, { recursive: true });
     const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64');
-    fs.writeFileSync(path.join(figures, 'ok.png'), png);
-    fs.writeFileSync(path.join(f.outside, 'secret.png'), png);
+    const pngUrl = 'data:image/png;base64,' + png.toString('base64');
+    const [step] = ipcFixture('m1-resolve-images.json');
+    const asked = [];
 
     stubList(f.ws, ['doc.md']);
     stubRead(() => ({
@@ -433,10 +338,12 @@ async function main() {
       ].join('\n\n'),
       size: 64
     }));
-    // 真实的解析实现，测的是接线（授权判断仍在主进程里）
-    ipcMain.removeHandler('fs:resolve-images');
-    ipcMain.handle('fs:resolve-images', mainCtx.handlers['fs:resolve-images']);
-    createdWin.webContents.send('workspace:opened', f.ws);
+    // 应答取自与真实 App.ResolveImages 对照过的录制：本地一张给地址，越界与缺失给错误码
+    stub.handle(ipcMain, 'resolveImages', (_e, mdPath, srcs) => {
+      asked.push(srcs);
+      return JSON.parse(JSON.stringify(step.res).split('$url').join(pngUrl));
+    });
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
 
     const m1 = await runPage(`(async()=>{
@@ -454,14 +361,15 @@ async function main() {
         missing: [...pane().querySelectorAll('.md-img-missing')].map(e=>e.textContent)
       };
     })()`);
-    eq('三张里只有本地那张生成 <img>', m1.imgs.length, 1);
-    ok('本地图片走 pv:// 并真的解码出来',
-      /^pv:\/\/local\/.+figures\/ok\.png\?v=\d+-\d+$/.test(m1.imgs[0] ? m1.imgs[0][0] : '')
-      && m1.imgs[0][1] > 0, m1.imgs);
+    eqJson('页面把正文里的三个相对地址交给宿主解析', asked[0], step.args[1]);
+    eq('三张里只有宿主给了地址的那张生成 <img>', m1.imgs.length, 1);
+    ok('本地图片用宿主给的地址并真的解码出来',
+      m1.imgs[0] && m1.imgs[0][0] === pngUrl && m1.imgs[0][1] > 0, m1.imgs);
     eq('越界与缺失各落成一个占位', m1.missing.length, 2);
     ok('占位写明原因（不在工作区内 / 文件不存在）',
       /不在工作区内/.test(m1.missing.join('|')) && /文件不存在/.test(m1.missing.join('|')),
       m1.missing);
+    stub.install(ipcMain, ['resolveImages']);
   });
 
   await run('M2', 'Markdown 元数据与本地链接导航', async () => {
@@ -471,7 +379,7 @@ async function main() {
     stubList(f.ws, ['link.md', 'target.md']);
     stubRead((_e, p) => ({ text: String(p).endsWith('link.md')
       ? '---\nname: sample\nversion: 2.7.5\n---\n[打开](./target.md)' : '# TARGET_LOCAL', size: 80 }));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const result = await runPage(`(async()=>{
       [...document.querySelectorAll('.row')].find(e=>e.textContent.includes('link.md')).click();
@@ -497,22 +405,19 @@ async function main() {
     fs.mkdirSync(path.join(external, 'docs'));
     fs.writeFileSync(path.join(external, 'docs', 'ref.md'), '# EXTERNAL_REFERENCE\n[Sibling](../target.md)');
     fs.writeFileSync(path.join(external, 'target.md'), '# SIBLING_REFERENCE');
-    let saved = {};
-    const service = require('./host/reference-dirs').createReferenceDirs({ fsApi,
-      store: { load: async () => saved, patch: async (p) => { saved = { ...saved, ...p }; } },
-      pick: async () => external
+    // 添加 / 列出 / 移除按录制回放；浏览目录的内容由这里读真实磁盘提供（授权规则在 Go 测试里验证）
+    const replay = stub.replay(ipcMain, ipcFixture('r2-reference-dirs.json'), { subst: { $external: external } });
+    stub.handle(ipcMain, 'list', (_e, dir) => ({
+      entries: fs.readdirSync(dir, { withFileTypes: true }).map((d) => ({
+        name: d.name, path: path.join(dir, d.name), isDir: d.isDirectory(),
+        kind: d.isDirectory() ? 'folder' : (d.name.endsWith('.md') ? 'md' : 'txt')
+      }))
+    }));
+    stub.handle(ipcMain, 'read', (_e, p) => {
+      const text = fs.readFileSync(p, 'utf8');
+      return { text, size: text.length };
     });
-    fsApi.resetAllowedRoots();
-    await fsApi.allowRoot(f.ws);
-    service.activate(f.ws, []);
-    for (const [channel, handler] of Object.entries({
-      'references:list': () => service.list(),
-      'references:add': () => service.add(),
-      'references:remove': (_e, p) => service.remove(p),
-      'fs:list': (_e, p) => fsApi.listDir(p),
-      'fs:read': (_e, p) => fsApi.readFileForPreview(p)
-    })) { ipcMain.removeHandler(channel); ipcMain.handle(channel, handler); }
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     const result = await runPage(`(async()=>{
       const row=(name)=>[...document.querySelectorAll('.row:not(.fav-row)')].find(e=>e.textContent.includes(name));
       await waitFor(()=>row('inside.txt'));
@@ -544,36 +449,23 @@ async function main() {
       [...document.querySelectorAll('.row:not(.fav-row)')].find(e=>e.textContent.includes('target.md')).click();
       await waitFor(()=>document.querySelector('.prose')?.textContent.includes('SIBLING_REFERENCE'));
     })()`);
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await runPage(`waitFor(()=>document.querySelector('.prose')?.textContent.includes('SIBLING_REFERENCE') && document.querySelector('[data-project-root]'))`);
     ok('重新打开项目恢复外部目录及选中文件', true);
-    createdWin.webContents.send('app:toggle-favorite', {path: external, isDir: true});
+    createdWin.webContents.send('pv:toggle-favorite', {path: external, isDir: true});
     await runPage(`waitFor(()=>![...document.querySelectorAll('.fav-row')].some(e=>e.dataset.favKey===${JSON.stringify(external)}))`);
-    eq('移除外部目录后撤销授权', service.list().length, 0);
-    ipcMain.removeHandler('references:list'); ipcMain.handle('references:list', () => []);
+    await waitUntil(() => replay.calls.some((c) => c.call === 'App.RemoveReferenceDir'), 'RemoveReferenceDir');
+    eqJson('移除外部目录时只请求宿主移除这一个目录',
+      replay.calls.filter((c) => c.call === 'App.RemoveReferenceDir').map((c) => c.args), [[external]]);
+    eqJson('页面发出的调用都对得上宿主录制', replay.unmatched(), []);
+    stub.install(ipcMain, ['referenceDirs', 'addReferenceDir', 'removeReferenceDir', 'list', 'read']);
   });
 
   await run('D1', '云目录插件：文件夹与 Wiki 快捷项', async () => {
     const f=await prepare(); const runPage=await renderer();
-    const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/feishu-directory.json');
-    let saved={};
-    const service=createDirectoryPlugins({store:{load:async()=>saved,patch:async(p)=>{saved={...saved,...p};}},fetch:async(raw,options)=>{
-      const url=new URL(raw);let data;
-      if(url.pathname.endsWith('get_node')) data=fixture.wikiRoot;
-      else if(url.pathname.includes('/wiki/')) data=fixture.wikiPage;
-      else if(url.pathname.endsWith('batch_query')) {
-        const doc=JSON.parse(options.body).request_docs[0];
-        data=doc.doc_token==='docA'?fixture.details:{code:0,data:{metas:[{doc_token:doc.doc_token,doc_type:doc.doc_type,title:'Wiki 实体 '+doc.doc_token,url:'https://tenant.feishu.cn/docx/'+doc.doc_token}]}};
-      } else if(url.searchParams.get('folder_token')==='folderA') data=fixture.nestedPage;
-      else data=url.searchParams.get('page_token')?fixture.lastPage:fixture.firstPage;
-      return new Response(JSON.stringify(data));
-    }});
-    service.activate(f.ws);
-    ipcMain.removeHandler('directories:call');
-    ipcMain.handle('directories:call',(_e,method,args)=>invokeDirectoryPlugin(service,method,args));
+    const replay=stub.replay(ipcMain, ipcFixture('d1-feishu-folders.json'));
     stubList(f.ws,['cloud-placeholder.md']);stubRead(()=>({text:'# LOCAL',size:7}));
-    createdWin.webContents.send('workspace:opened',f.ws);
+    openWorkspace(f.ws);
     const result=await runPage(`(async()=>{
       const type=(name,value)=>{document.querySelector('.cloud-connect [name="'+name+'"]').value=value;};
       const connect=async(provider,root,name)=>{
@@ -623,39 +515,22 @@ async function main() {
     ok('Wiki 目录可浏览，并可打开节点自身与子文档',result.wiki&&result.rootOpens,result);
     ok('解析出的文档链接不写入布局',result.noSignedUrls,result);
     ok('移除云来源保留其他本地固定预览',result.localPinPreserved,result);
-    ok('挂载配置不保存令牌',!JSON.stringify(saved).includes('fixture-secret'));
-    eq('移除一个来源保留其他来源',(await service.mounts()).length,1);
-    for(const mount of await service.mounts()) await service.remove(mount.id);
-    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,method)=>({value:method==='mounts'||method==='providers'?[]:true}));
+    ok('令牌只出现在连接请求里',replay.calls.every((c)=>c.method==='connect'||!JSON.stringify(c.args).includes('fixture-secret')),replay.calls);
+    eqJson('页面发出的调用都对得上宿主录制',replay.unmatched(),[]);
+    eq('移除一个来源保留其他来源',(await runPage("pv.directoryCall('mounts',{})")).value.length,1);
+    stub.install(ipcMain,['directoryCall']);
     await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');
     await clearPinnedColumns(runPage);
   });
 
   await run('D2', '飞书浏览器授权连接文件夹与关闭取消', async () => {
     const f=await prepare(), runPage=await renderer();
-    const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/feishu-auth.json'), directory=require('./fixtures/feishu-directory.json');
-    let saved={}, clock=100000, opened=[], replies=[], cancelled=false, fast=true;
-    const service=createDirectoryPlugins({authNow:()=>clock,store:{load:async()=>saved,patch:async(p)=>{saved={...saved,...p};}},fetch:async(raw,options)=>{
-      const url=new URL(raw);
-      if(url.host==='accounts.feishu.cn') return new Response(JSON.stringify(replies.shift()));
-      eq('目录请求由宿主填入授权令牌',options.headers.Authorization,'Bearer access-fixture');
-      return new Response(JSON.stringify(url.pathname.endsWith('batch_query') ? directory.details : directory.firstPage));
-    }});
-    service.activate(f.ws);
-    ipcMain.removeHandler('directories:call');
-    ipcMain.handle('directories:call',async(_e,method,args)=>{
-      if(method==='authPoll') clock+=1000;
-      if(method==='cancel') cancelled=true;
-      const result=await invokeDirectoryPlugin(service,method,args);
-      if(fast && result.value?.interval) result.value.interval=0.001;
-      return result;
-    });
-    ipcMain.removeHandler('web:open-external');
-    ipcMain.handle('web:open-external',(_e,url)=>{opened.push(url);return true;});
+    const replay=stub.replay(ipcMain, ipcFixture('d2-feishu-browser-auth.json'));
+    const opened=[], settings=[];
+    stub.handle(ipcMain,'openExternalUrl',(_e,url)=>{opened.push(url);return {ok:true};});
+    stub.handle(ipcMain,'setState',(_e,changes)=>{settings.push(changes);return {};});
     stubList(f.ws,['auth-placeholder.md']);stubRead(()=>({text:'# AUTH',size:6}));
-    createdWin.webContents.send('workspace:opened',f.ws);
-    replies=[fixture.registration,fixture.registered,fixture.device,fixture.token];
+    openWorkspace(f.ws);
     const result=await runPage(`(async()=>{
       await waitFor(()=>document.querySelector('.row:not(.fav-row)')?.textContent.includes('auth-placeholder.md'));
       document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();
@@ -670,8 +545,6 @@ async function main() {
     eq('注册与授权分别打开官方浏览器页面',opened.length,2);
     ok('两次确认后打开具体文档',result.preview,result);
     ok('访问令牌未进入界面',result.noSecret,result);
-    ok('授权凭据不写入设置',!/access-fixture|refresh-fixture|local-app-secret/.test(JSON.stringify(saved)));
-    fast=false; replies=[fixture.device];
     await runPage(`(async()=>{
       document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();const form=document.querySelector('.cloud-connect');
       form.elements.rootId.value='root';form.elements.authMode.value='application';form.elements.authMode.dispatchEvent(new Event('change'));
@@ -682,26 +555,21 @@ async function main() {
     })()`);
     await waitPage(runPage,`!document.querySelector('dialog.cloud-dialog').open`);
     await runPage("pv.directoryCall('providers')");
-    ok('关闭表单取消待授权流程',cancelled);
-    ipcMain.removeHandler('web:open-external');ipcMain.handle('web:open-external',()=>({ok:true}));
-    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,method)=>({value:method==='mounts'||method==='providers'?[]:true}));
+    ok('关闭表单取消待授权流程',replay.calls.some((c)=>c.method==='cancel'));
+    ok('应用密钥不写入设置',!JSON.stringify(settings).includes('own-secret'));
+    eqJson('页面发出的调用都对得上宿主录制',replay.unmatched(),[]);
+    stub.install(ipcMain,['openExternalUrl','setState','directoryCall']);
     await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');await clearPinnedColumns(runPage);
   });
 
   await run('D3', '金山内置授权、目录快捷项与网页预览', async () => {
     const f=await prepare(),runPage=await renderer();
-    const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/kdocs-skill.json');let saved={},secure=null,clock=100000,opened=[];
-    const service=createDirectoryPlugins({authNow:()=>clock,kdocsCredentials:{load:async()=>secure,save:async(v)=>{secure=v;return true;},remove:async()=>{secure=null;}},store:{load:async()=>saved,patch:async(p)=>{saved={...saved,...p};}},fetch:async(raw,options)=>{
-      const url=new URL(raw),body=JSON.parse(options.body);
-      const data=url.hostname==='api.wps.cn'?fixture.authorized:body.tool==='get_file_link'?fixture.link:body.tool==='get_file_info'?(body.args.file_id==='folder_A'?fixture.folderDetails:fixture.fileDetails):body.tool==='list_files'?fixture.nestedPage:body.args.page_token?fixture.lastPage:fixture.firstPage;
-      return new Response(JSON.stringify(data));
-    }});
-    service.activate(f.ws);ipcMain.removeHandler('directories:call');
-    ipcMain.handle('directories:call',async(_e,method,args)=>{if(method==='kdocsAuthPoll')clock+=1000;const result=await invokeDirectoryPlugin(service,method,args);if(result.value?.interval)result.value.interval=0.001;return result;});
-    ipcMain.removeHandler('web:open-external');ipcMain.handle('web:open-external',(_e,url)=>{opened.push(url);return {ok:true};});
+    const replay=stub.replay(ipcMain, ipcFixture('d3-kdocs.json'));
+    const opened=[], settings=[];
+    stub.handle(ipcMain,'openExternalUrl',(_e,url)=>{opened.push(url);return {ok:true};});
+    stub.handle(ipcMain,'setState',(_e,changes)=>{settings.push(changes);return {};});
     stubList(f.ws,['kdocs-placeholder.md']);stubRead(()=>({text:'# Kdocs',size:7}));
-    createdWin.webContents.send('workspace:opened',f.ws);
+    openWorkspace(f.ws);
     const result=await runPage(`(async()=>{
       await waitFor(()=>document.querySelector('.row:not(.fav-row)')?.textContent.includes('kdocs-placeholder.md'));
       document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();const form=document.querySelector('.cloud-connect');
@@ -726,15 +594,16 @@ async function main() {
     ok('来源选择不含单文档插件',result.onlyFolders,result);
     ok('子目录快捷项可独立浏览并打开文档',result.preview,result);
     ok('金山在线链接不进入持久化布局',result.noSignedUrls,result);
-    ok('界面和普通设置均不含凭据',result.noToken&&!JSON.stringify(saved).includes('skill-fixture-secret'));
-    service.activate(f.ws);await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');
+    ok('界面和普通设置均不含凭据',result.noToken&&!JSON.stringify(settings).includes('skill-fixture-secret'));
+    replay.mark('project-reopened');
+    await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');
     await runPage(`(async()=>{document.querySelector('.cloud-fav').click();await waitFor(()=>document.querySelector('.cloud-connect'));document.querySelector('.cloud-connect').requestSubmit();await waitFor(()=>document.querySelector('.cloud-entry'));document.querySelector('[data-cloud-close]').click();})()`);
     eq('切项目后复用本机授权，不重复打开浏览器',opened.length,1);
     await runPage(`(async()=>{document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();const form=document.querySelector('.cloud-connect');form.elements.providerId.value='kdocs-skill';form.elements.providerId.dispatchEvent(new Event('change'));document.querySelector('[data-cloud-logout]').click();await waitFor(()=>document.querySelector('.cloud-message')?.textContent.includes('已退出'));document.querySelector('[data-cloud-close]').click();})()`);
-    eq('界面退出清除 Lit 安全存储',secure,null);
-    for(const mount of await service.mounts()) await service.remove(mount.id);
-    ipcMain.removeHandler('web:open-external');ipcMain.handle('web:open-external',()=>({ok:true}));
-    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,method)=>({value:method==='mounts'||method==='providers'?[]:true}));
+    await waitUntil(()=>replay.calls.some((c)=>c.method==='kdocsLogout'),'kdocsLogout');
+    ok('界面退出请求宿主清除安全存储',true);
+    eqJson('页面发出的调用都对得上宿主录制',replay.unmatched(),[]);
+    stub.install(ipcMain,['openExternalUrl','setState','directoryCall']);
     await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');await clearPinnedColumns(runPage);
   });
 
@@ -745,9 +614,8 @@ async function main() {
     let version = 1;
     let reads = 0;
     stubRead(() => { reads++; return { text: '# VERSION_' + version, size: version, mtime: version }; });
-    ipcMain.removeHandler('fs:stat');
-    ipcMain.handle('fs:stat', () => ({ size: version, mtime: version }));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    stub.handle(ipcMain, 'stat', () => ({ size: version, mtime: version }));
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     await runPage(`(async()=>{
       [...document.querySelectorAll('.row')].find(e=>e.textContent.includes('refresh.md')).click();
@@ -763,8 +631,7 @@ async function main() {
       await waitFor(()=>!document.querySelector('#btn-refresh').disabled);
     })()`);
     eq('变化后重新读取一次', reads, 2);
-    ipcMain.removeHandler('fs:stat');
-    ipcMain.handle('fs:stat', () => ({ size: 0, mtime: 0 }));
+    stub.handle(ipcMain, 'stat', () => ({ size: 0, mtime: 0 }));
   });
 
   await run('F1', '预览内查找：命中、切走自动关、固定时跟过去', async () => {
@@ -776,7 +643,7 @@ async function main() {
       text: /\.md$/.test(String(p)) ? 'ZEBRA one\n\nZEBRA two\n' : 'const a = 1;\n'.repeat(3000) + 'const ZEBRA = 1;\n',
       size: 24
     }));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const f1 = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -841,7 +708,7 @@ async function main() {
     const filler = Array.from({ length: 5000 }, (_, i) => 'local v' + i + ' = f(' + i + ') + ' + i).join('\n');
     const doc = 'ZEBRA outside\n\n```lua\n-- ZEBRA inside\n' + filler + '\n```\n';
     stubRead(() => ({ text: doc, size: doc.length }));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const f2 = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -882,9 +749,8 @@ async function main() {
     stubRead(() => ({ text: 'NOTE_BODY\n', size: 10 }));
     const svg = 'data:image/svg+xml,' + encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#369"/></svg>');
-    ipcMain.removeHandler('fs:preview-url');
-    ipcMain.handle('fs:preview-url', () => ({ url: svg }));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    stub.handle(ipcMain, 'previewUrl', () => ({ url: svg }));
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const p1 = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -929,13 +795,12 @@ async function main() {
       + '<rect width="' + w + '" height="' + h + '" fill="' + fill + '"/></svg>');
     const urlX = svg(40, 30, '#369');
     const urlY = svg(80, 60, '#c33');
-    ipcMain.removeHandler('fs:preview-url');
-    ipcMain.handle('fs:preview-url', async (_e, p) => {
+    stub.handle(ipcMain, 'previewUrl', async (_e, p) => {
       const name = path.basename(String(p));
       if (name === 'x.svg') await sleep(600);
       return { url: name === 'x.svg' ? urlX : urlY };
     });
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const p2 = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -977,15 +842,13 @@ async function main() {
       + '</svg>';
     stubList(f.ws, ['fig.svg']);
     stubRead(() => ({ text: source, size: source.length, mtime: 1 }));
-    ipcMain.removeHandler('fs:preview-url');
-    ipcMain.handle('fs:preview-url', () => ({ url: 'data:image/svg+xml,%3Csvg%2F%3E' }));
+    stub.handle(ipcMain, 'previewUrl', () => ({ url: 'data:image/svg+xml,%3Csvg%2F%3E' }));
     const writes = [];
-    ipcMain.removeHandler('fs:write-svg');
-    ipcMain.handle('fs:write-svg', (_e, p, content, expected) => {
+    stub.handle(ipcMain, 'writeSvg', (_e, p, content, expected) => {
       writes.push({ path: p, content: content, expected: expected });
       return { ok: true, size: content.length, mtime: 1000 + writes.length };
     });
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const e1 = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -1087,49 +950,6 @@ async function main() {
       last.content.slice(0, 160));
   });
 
-  await run('E2', 'SVG 保存边界：只写工作区内已存在的 .svg', async () => {
-    const f = await prepare();
-    // 前面的用例可能切换过工作区、清掉过授权根；这里直接测写入口，先显式恢复
-    await fsApi.allowRoot(f.ws);
-    const svgPath = path.join(f.ws, 'edit.svg');
-    fs.writeFileSync(svgPath, '<svg xmlns="http://www.w3.org/2000/svg"/>');
-    const before = fs.statSync(svgPath);
-    const saved = await fsApi.writeSvgFile(svgPath,
-      '<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>',
-      { size: before.size, mtime: before.mtimeMs });
-    ok('工作区内的 SVG 可以保存', saved && saved.ok, saved);
-    ok('内容已落盘', fs.readFileSync(svgPath, 'utf8').indexOf('<rect') >= 0);
-
-    const txt = path.join(f.ws, 'note.txt');
-    fs.writeFileSync(txt, 'x');
-    let code = null;
-    try { await fsApi.writeSvgFile(txt, 'x', null); } catch (err) { code = err.code; }
-    eq('非 .svg 被拒绝', code, 'ENOT_SVG');
-
-    const outside = path.join(f.outside, 'outside.svg');
-    fs.writeFileSync(outside, '<svg/>');
-    code = null;
-    try { await fsApi.writeSvgFile(outside, 'x', null); } catch (err) { code = err.code; }
-    eq('工作区外的文件被拒绝', code, 'EACCES_ROOT');
-
-    const conflict = await fsApi.writeSvgFile(svgPath, '<svg/>', { size: 1, mtime: 1 });
-    eq('磁盘版本不一致时返回 CONFLICT', conflict && conflict.error, 'CONFLICT');
-    ok('冲突时不改文件', fs.readFileSync(svgPath, 'utf8').indexOf('<rect') >= 0);
-
-    const st = fs.statSync(svgPath);
-    const again = await fsApi.writeSvgFile(svgPath,
-      '<svg xmlns="http://www.w3.org/2000/svg"><circle/></svg>',
-      { size: st.size, mtime: st.mtimeMs });
-    ok('用保存后的新版本可以继续保存', again && again.ok, again);
-
-    // GBK 编码的文件读出来时要带上编码标记，编辑器据此拒绝保存（否则会写成 UTF-8）
-    const gbkPath = path.join(f.ws, 'gbk.svg');
-    fs.writeFileSync(gbkPath, Buffer.from([0xD6, 0xD0, 0xCE, 0xC4]));
-    const gbk = await fsApi.readFileForPreview(gbkPath);
-    eq('GBK 文件会带出编码信息', gbk.encoding, 'gbk');
-    eq('GBK 文本按中文解码', gbk.text, '中文');
-  });
-
   await run('E3', '含脚本的 SVG 只读显示，不执行也不保存', async () => {
     const f = await prepare();
     const runPage = await renderer();
@@ -1143,15 +963,13 @@ async function main() {
       + '</svg>';
     stubList(f.ws, ['risky.svg']);
     stubRead(() => ({ text: source, size: source.length, mtime: 1 }));
-    ipcMain.removeHandler('fs:preview-url');
-    ipcMain.handle('fs:preview-url', () => ({ url: 'data:image/svg+xml,%3Csvg%2F%3E' }));
+    stub.handle(ipcMain, 'previewUrl', () => ({ url: 'data:image/svg+xml,%3Csvg%2F%3E' }));
     const writes = [];
-    ipcMain.removeHandler('fs:write-svg');
-    ipcMain.handle('fs:write-svg', (_e, p, content) => {
+    stub.handle(ipcMain, 'writeSvg', (_e, p, content) => {
       writes.push({ path: p, content: content });
       return { ok: true, size: content.length, mtime: 2 };
     });
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const e3 = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -1208,9 +1026,8 @@ async function main() {
       + '</svg>';
     stubList(f.ws, ['dbl.svg']);
     stubRead(() => ({ text: source, size: source.length, mtime: 1 }));
-    ipcMain.removeHandler('fs:preview-url');
-    ipcMain.handle('fs:preview-url', () => ({ url: 'data:image/svg+xml,%3Csvg%2F%3E' }));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    stub.handle(ipcMain, 'previewUrl', () => ({ url: 'data:image/svg+xml,%3Csvg%2F%3E' }));
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const pt = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -1248,7 +1065,7 @@ async function main() {
     const runPage = await renderer();
     stubList(f.ws, ['alpha.md', 'beta.md', 'gamma.md']);
     stubRead((_e, p) => ({ text: path.basename(String(p)).toUpperCase(), size: 10 }));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const p3 = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -1321,7 +1138,7 @@ async function main() {
     const runPage = await renderer();
     stubList(f.ws, ['alpha.md', 'beta.md', 'gamma.md']);
     stubRead((_e, p) => ({ text: path.basename(String(p)).toUpperCase(), size: 10 }));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     const p4 = await runPage(`(async()=>{
       const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
@@ -1412,8 +1229,7 @@ async function main() {
     const b = freshDir('layout-b');
     const runPage = await renderer();
     // 同一个窗口里切换两个工作区；列表按目录返回不同文件，读内容用桩
-    ipcMain.removeHandler('fs:list');
-    ipcMain.handle('fs:list', (_e, dir) => {
+    stub.handle(ipcMain, 'list', (_e, dir) => {
       const isA = path.basename(String(dir)).toLowerCase() === 'layout-a';
       const files = isA ? ['alpha.md', 'beta.md'] : ['other.md'];
       return { entries: files.map((name) => ({
@@ -1425,7 +1241,7 @@ async function main() {
     await sleep(80);
 
     const openRoot = async (dir, row) => {
-      createdWin.webContents.send('workspace:opened', dir);
+      openWorkspace(dir);
       await waitPage(runPage, `[...document.querySelectorAll('.col[data-col="0"] .row .nm')]
         .some(e=>e.textContent===${JSON.stringify(row)})`);
     };
@@ -1612,8 +1428,7 @@ async function main() {
     const a = freshDir('closed-a');
     const b = freshDir('closed-b');
     const runPage = await renderer();
-    ipcMain.removeHandler('fs:list');
-    ipcMain.handle('fs:list', (_e, dir) => {
+    stub.handle(ipcMain, 'list', (_e, dir) => {
       const isA = path.basename(String(dir)).toLowerCase() === 'closed-a';
       return { entries: (isA ? ['one.md'] : ['two.md']).map((name) => ({
         name: name, path: path.join(dir, name), isDir: false, kind: 'md'
@@ -1622,7 +1437,7 @@ async function main() {
     stubRead(() => ({ text: 'BODY', size: 4 }));
 
     const openRoot = async (dir, row) => {
-      createdWin.webContents.send('workspace:opened', dir);
+      openWorkspace(dir);
       await waitPage(runPage, `[...document.querySelectorAll('.col[data-col="0"] .row .nm')]
         .some(e=>e.textContent===${JSON.stringify(row)})`);
     };
@@ -1669,124 +1484,11 @@ async function main() {
     eq('打开的还是选中的文件', reopened.name, 'one.md');
   });
 
-  await run('W2', '网页读剪贴板按站点询问一次，允许后本次运行不再问', async () => {
-    // 必须排在 W1 前面：W1 会销毁同一分区的窗口，紧接着再开窗加载会 ERR_FAILED
-    const server = http.createServer((_req, res) => {
-      res.setHeader('content-type', 'text/html; charset=utf-8');
-      res.end('<!doctype html><button id="paste">paste</button>');
-    });
-    await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    const origin = 'http://127.0.0.1:' + server.address().port;
-
-    const w = new BrowserWindow({
-      show: false,
-      width: 480,
-      height: 360,
-      webPreferences: {
-        partition: webViews.PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false
-      }
-    });
-    webViews.attachWindow(w);
-
-    const prompts = [];
-    const realBox = dialog.showMessageBox;
-    dialog.showMessageBox = async (_win, opts) => { prompts.push(opts); return { response: 0 }; };
-    const previous = await clipboard.readText();
-    await clipboard.writeText('CLIP_TOKEN');
-    const read = (gesture) => w.webContents.executeJavaScript(
-      `navigator.clipboard.readText().then(t=>'ok:'+t).catch(e=>'err:'+e.name)`, gesture);
-
-    try {
-      await w.loadURL(origin + '/');
-      w.webContents.focus();
-
-      // 页面用 permissions.query 判断要不要显示粘贴入口；这里报 granted，
-      // 但真正的读取仍会走 request handler 询问。
-      eq('网页看到的剪贴板权限是 granted',
-        await w.webContents.executeJavaScript(
-          `navigator.permissions.query({name:'clipboard-read'}).then(p=>p.state)`), 'granted');
-      eq('允许后能读到剪贴板', await read(true), 'ok:CLIP_TOKEN');
-      eq('首次读取只弹一次窗', prompts.length, 1);
-      ok('弹窗写明请求的站点',
-        !!(prompts[0] && String(prompts[0].detail).indexOf(origin) >= 0),
-        prompts[0] && prompts[0].detail);
-      eq('同一站点再次读取不再询问', await read(true), 'ok:CLIP_TOKEN');
-      eq('仍然只弹过一次', prompts.length, 1);
-    } finally {
-      dialog.showMessageBox = realBox;
-      await clipboard.writeText(previous);
-      w.destroy();
-      server.close();
-    }
-  });
-
-  await run('W1', '网页视图只接受 http(s)，移出同步列表即销毁', async () => {
-    const w = new BrowserWindow({
-      show: false,
-      width: 900,
-      height: 700,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
-    });
-    webViews.attachWindow(w);
-    const rect = { x: 0, y: 0, width: 400, height: 300 };
-
-    eq('网页会话没有宿主 pv:// 处理器',
-      session.fromPartition(webViews.PARTITION).protocol.isProtocolHandled('pv'), false);
-
-    webViews.sync([{ url: 'http://127.0.0.1:9/doc', visible: true, rect: rect }]);
-    eq('http 地址会创建视图', webViews.count(), 1);
-
-    webViews.sync([{ url: 'http://127.0.0.1:9/two', visible: false, rect: null }]);
-    eq('不可见的条目保留视图（预览收起不重载）', webViews.count(), 1);
-    webViews.sync([{ url: 'http://127.0.0.1:9/two', visible: true, rect: { x: 0, y: 0, width: 0, height: 0 } }]);
-    eq('可见但矩形无效时保留视图（只是不显示）', webViews.count(), 1);
-
-    const bad = ['javascript:alert(1)', 'file:///C:/secret', 'data:text/html,x',
-      'https://user:pass@a.example/', 'ms-msdt:/id'];
-    webViews.sync(bad.map((url) => ({ url: url, visible: true, rect: rect })));
-    eq('非法地址不会留下视图', webViews.count(), 0);
-
-    webViews.sync([{ url: 'http://127.0.0.1:9/two', visible: true, rect: rect }]);
-    eq('重新出现会重建视图', webViews.count(), 1);
-    webViews.sync([]);
-    eq('移出同步列表后销毁', webViews.count(), 0);
-
-    w.destroy();
-  });
-
-  await run('S6', '并发切换工作区只留一个授权根', async () => {
-    await prepare();
-    const a = freshDir('switch-a');
-    const b = freshDir('switch-b');
-    fsApi.offerRoot(a);
-    fsApi.offerRoot(b);
-    mainCtx.setWindow({ setTitle() {}, webContents: { send() {} } });
-    const open = mainCtx.handlers['workspace:open'];
-    const [ra, rb] = await Promise.all([open(null, a), open(null, b)]);
-    const roots = fsApi.allowedRootList();
-    eq('只保留一个授权根', roots.length, 1);
-    eq('先发起的那次被后一次取代', ra && ra.error, 'SUPERSEDED');
-    ok('留下的是后发起的目录',
-      roots.length === 1 && roots[0].toLowerCase() === path.resolve(b).toLowerCase(),
-      { roots: roots, rb: rb });
-  });
-
   await run('D4', '云文件夹右键刷新，仅失效目标目录', async () => {
     const runPage=await renderer(), ws=freshDir('cloud-cache-ui');
-    const {createDirectoryPlugins,invokeDirectoryPlugin}=require('./host/directory-plugins');
-    const fixture=require('./fixtures/feishu-directory.json');
-    let state={},calls={root:0,folderA:0,folderC:0};
-    const service=createDirectoryPlugins({store:{load:async()=>state,patch:async(p)=>{state={...state,...p};}},fetch:async(raw)=>{
-      const url=new URL(raw),folder=url.searchParams.get('folder_token')||'root';calls[folder]++;
-      let data=structuredClone(folder==='root'?fixture.firstPage:fixture.nestedPage);
-      if(folder==='root') data.data.files.push({token:'folderC',type:'folder',name:'其他文件夹'});
-      else data.data.files[0].name=folder==='folderA'&&calls.folderA>1?'刷新后的内容':'原始内容';
-      return new Response(JSON.stringify(data));
-    }});
-    service.activate(ws);const mount=await service.connect({providerId:'feishu-drive',rootId:'root',name:'Cache',token:'fixture'});
-    await service.list(mount.id,'folderA','');await service.list(mount.id,'folderC','');
-    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,m,a)=>invokeDirectoryPlugin(service,m,a));
-    stubList(ws,['cache.md']);createdWin.webContents.send('workspace:opened',ws);
+    const replay=stub.replay(ipcMain, ipcFixture('d4-cloud-refresh.json'));
+    const refreshed=()=>replay.calls.filter((c)=>c.method==='list'&&c.args.refresh===true).map((c)=>c.args.nodeId);
+    stubList(ws,['cache.md']);openWorkspace(ws);
     await waitPage(runPage,'document.querySelector(".col-list .nm")?.textContent==="cache.md"');
     await runPage(`(async()=>{
       await waitFor(()=>document.querySelector('.cloud-fav'));document.querySelector('.cloud-fav').click();
@@ -1801,22 +1503,24 @@ async function main() {
     ok('Esc 只关闭右键菜单，保留目录面板',await runPage('!document.querySelector(".cloud-context-menu") && document.querySelector(".cloud-dialog").open'));
     await runPage(`document.querySelector('[data-cloud-entry="0"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));document.querySelector('.cloud-context-menu button').click();true`);
     await waitPage(runPage,'document.querySelector("#toast").textContent.includes("已刷新：资料")');
-    eqJson('只请求右键目标文件夹',calls,{root:1,folderA:2,folderC:1});
+    eqJson('右键刷新只向宿主请求目标文件夹',refreshed(),['folderA']);
     eq('父级目录仍然展示',await runPage('document.querySelectorAll(".cloud-entry").length'),3);
     await runPage(`document.querySelector('[data-cloud-entry="0"]').click();true`);
     await waitPage(runPage,'document.querySelector(".cloud-entries")?.textContent.includes("刷新后的内容")');
-    eq('打开目标直接展示刚刷新的缓存',calls.folderA,2);
+    eqJson('打开目标不再追加刷新请求',refreshed(),['folderA']);
     await runPage(`document.querySelector('[data-cloud-up]').click();true`);
     await waitPage(runPage,'document.querySelectorAll(".cloud-entry").length===3');
     await runPage('document.querySelector("#btn-refresh").click();true');
-    await waitPage(async()=>calls.root===2,'root refresh');
+    await waitUntil(()=>refreshed().length===2,'root refresh');
     await waitPage(runPage,'!document.querySelector("#btn-refresh").disabled');
-    await service.list(mount.id,'folderC','');eq('应用级刷新同样不清其他目录缓存',calls.folderC,1);
+    eqJson('应用级刷新只请求根目录',refreshed(),['folderA','root']);
     await runPage('document.querySelector("[data-cloud-close]").click();document.querySelector(".cloud-fav").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));document.querySelector(".cloud-context-menu button").click();true');
-    await waitPage(async()=>calls.root===3,'shortcut refresh');
+    await waitUntil(()=>refreshed().length===3,'shortcut refresh');
+    eqJson('快捷访问右键刷新只请求根目录',refreshed(),['folderA','root','root']);
     ok('快捷访问根目录也可单独刷新而不打开面板',await runPage('!document.querySelector(".cloud-dialog").open'));
-    await service.remove(mount.id);
-    ipcMain.removeHandler('directories:call');ipcMain.handle('directories:call',(_e,m)=>({value:m==='mounts'||m==='providers'?[]:true}));
+    ok('从未请求过无关的 folderC',replay.calls.every((c)=>!c.args||c.args.nodeId!=='folderC'));
+    eqJson('页面发出的调用都对得上宿主录制',replay.unmatched(),[]);
+    stub.install(ipcMain,['directoryCall']);
     await runPage('PV.cloud.setProject('+JSON.stringify(ws)+')');
   });
 
@@ -1826,9 +1530,8 @@ async function main() {
     const source = '<svg xmlns="http://www.w3.org/2000/svg"><text>Alive</text></svg>';
     let release, started = false;
     stubRead(() => { started = true; return new Promise((resolve) => { release = () => resolve({ text:source,size:source.length,mtime:1 }); }); });
-    ipcMain.removeHandler('fs:preview-url');
-    ipcMain.handle('fs:preview-url', () => ({url:'data:image/svg+xml,%3Csvg/%3E'}));
-    createdWin.webContents.send('workspace:opened', f.ws);
+    stub.handle(ipcMain, 'previewUrl', () => ({url:'data:image/svg+xml,%3Csvg/%3E'}));
+    openWorkspace(f.ws);
     await waitStubbedRows(runPage);
     await runPage(`(async()=>{
       PV.pane.setPreviewOpen(true);
@@ -1855,13 +1558,12 @@ async function main() {
     const source = '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200"><rect id="box" x="30" y="30" width="100" height="60" fill="red"/><text x="50" y="50">Original</text></svg>';
     stubList(f.ws, ['save-race.svg']); stubRead(() => ({text:source,size:source.length,mtime:1}));
     const writes = []; let release;
-    ipcMain.removeHandler('fs:write-svg');
-    ipcMain.handle('fs:write-svg', (_e, p, content, expected) => {
+    stub.handle(ipcMain, 'writeSvg', (_e, p, content, expected) => {
       writes.push({content,expected});
       if (writes.length === 1) return new Promise((resolve) => { release = () => resolve({ok:true,size:content.length,mtime:2}); });
       return {ok:true,size:content.length,mtime:3};
     });
-    createdWin.webContents.send('workspace:opened', f.ws); await waitStubbedRows(runPage);
+    openWorkspace(f.ws); await waitStubbedRows(runPage);
     await runPage(`(async()=>{
       document.querySelector('.col .row').click();
       await waitFor(()=>document.querySelector('[data-act="svg-edit"]'));
@@ -1914,39 +1616,37 @@ async function main() {
     const a = freshDir('epoch-a'), b = freshDir('epoch-b'), runPage = await renderer();
     const entry=(dir,name,isDir=false)=>({path:path.join(dir,name),name,isDir,kind:isDir?'folder':'md'});
     let release, firstId, secondId, aCalls = 0;
-    ipcMain.removeHandler('fs:list');
-    ipcMain.handle('fs:list',(_e,dir,requestId)=>{
+    stub.handle(ipcMain, 'list',(_e,dir,requestId)=>{
       if(dir===a && ++aCalls===1) { firstId=requestId; return new Promise(resolve=>{release=()=>resolve({entries:[entry(a,'OLD.md')]});}); }
       if(dir===a) {secondId=requestId;return {entries:[entry(a,'NEW.md')]};}
       return {entries:[entry(b,'B.md')]};
     });
     stubRead(()=>({text:'# New document',size:14,mtime:1}));
     await runPage('PV.projects.load([]); true');
-    createdWin.webContents.send('workspace:opened',a);
+    openWorkspace(a);
     await waitPage(async()=>!!release,'true');
-    createdWin.webContents.send('workspace:opened',b);
+    openWorkspace(b);
     await waitPage(runPage,'[...document.querySelectorAll(".col .row .nm")].some(e=>e.textContent==="B.md")');
-    createdWin.webContents.send('workspace:opened',a);
+    openWorkspace(a);
     await waitPage(runPage,'[...document.querySelectorAll(".col .row .nm")].some(e=>e.textContent==="NEW.md")');
     release();
     await runPage('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
     eq('旧 A 的响应不覆盖新 A 列表',await runPage('[...document.querySelectorAll(".col:first-child .col-list .nm")].map(e=>e.textContent).join(",")'),'NEW.md');
     ok('重建同路径后请求编号仍递增', secondId>firstId,{firstId,secondId});
     await runPage('window.__metas=[]; window.__setMeta=PV.body.setMeta; PV.body.setMeta=(m)=>{__metas.push(m);__setMeta(m);}; true');
-    createdWin.webContents.send('fs:meta',{dir:a,requestId:firstId,metas:{old:true}});
-    createdWin.webContents.send('fs:meta',{dir:a,requestId:secondId,metas:{fresh:true}});
+    createdWin.webContents.send('pv:meta',{dir:a,requestId:firstId,metas:{old:true}});
+    createdWin.webContents.send('pv:meta',{dir:a,requestId:secondId,metas:{fresh:true}});
     await waitPage(runPage,'__metas.length>0');
     eq('仅接受当前列表所属的元信息',await runPage('JSON.stringify(__metas)'),'[{"fresh":true}]');
     await runPage('PV.body.setMeta=__setMeta; true');
 
     // 恢复子目录过程中用户点了根目录文件，旧恢复不能再选回保存的文件/布局。
-    createdWin.webContents.send('workspace:opened',b);
+    openWorkspace(b);
     await waitPage(runPage,'[...document.querySelectorAll(".col .row .nm")].some(e=>e.textContent==="B.md")');
     const sub=path.join(a,'sub'); let releaseSub;
     await runPage(`PV.projects.load([{path:${JSON.stringify(a)},name:'A',nav:{path:[${JSON.stringify(a)},${JSON.stringify(sub)}],sel:${JSON.stringify(path.join(sub,'saved.md'))},mode:'source',layout:{pins:[{w:350,panes:[{path:${JSON.stringify(path.join(a,'pinned.md'))},kind:'md'}]}]}}}]); true`);
-    ipcMain.removeHandler('fs:list');
-    ipcMain.handle('fs:list',(_e,dir)=>dir===sub?new Promise(resolve=>{releaseSub=()=>resolve({entries:[entry(sub,'saved.md')]});}):{entries:[entry(a,'sub',true),entry(a,'manual.md')]});
-    createdWin.webContents.send('workspace:opened',a);
+    stub.handle(ipcMain, 'list',(_e,dir)=>dir===sub?new Promise(resolve=>{releaseSub=()=>resolve({entries:[entry(sub,'saved.md')]});}):{entries:[entry(a,'sub',true),entry(a,'manual.md')]});
+    openWorkspace(a);
     await waitPage(async()=>!!releaseSub,'true');
     await runPage('[...document.querySelectorAll(".col:first-child .row")].find(e=>e.querySelector(".nm")?.textContent==="manual.md").click(); true');
     releaseSub();
@@ -1959,7 +1659,7 @@ async function main() {
   await run('L4', '遮挡所有权、图片选择归属与布局取消', async () => {
     const runPage = await renderer(), f=await prepare();
     stubList(f.ws,['overlay.md']); stubRead(()=>({text:'overlay',size:7,mtime:1}));
-    createdWin.webContents.send('workspace:opened',f.ws);await waitStubbedRows(runPage);
+    openWorkspace(f.ws);await waitStubbedRows(runPage);
     const visibility=await runPage(`(()=>{
       const temp=PV.pane.allPanes()[0];
       temp.node={kind:'web',url:'https://example.test/',path:'https://example.test/',name:'web'};
@@ -1986,8 +1686,7 @@ async function main() {
     ok('左栏拒绝其他指针，并在取消后释放拖动状态',cancel.ignored&&cancel.cleaned&&cancel.stopped,cancel);
 
     let releaseIcon;
-    ipcMain.removeHandler('projects:pick-icon');
-    ipcMain.handle('projects:pick-icon',()=>new Promise(resolve=>{releaseIcon=()=>resolve({dataUrl:'data:image/png;base64,AA=='});}));
+    stub.handle(ipcMain, 'pickProjectIcon',()=>new Promise(resolve=>{releaseIcon=()=>resolve({dataUrl:'data:image/png;base64,AA=='});}));
     await runPage(`PV.projects.load([{path:${JSON.stringify(f.ws)},name:'A'},{path:${JSON.stringify(path.join(f.ws,'other'))},name:'B'}]);
       document.querySelector('.proj-tile').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
       document.querySelector('.pj-more').click();

@@ -44,6 +44,11 @@ jobs:
         # 只读 .md，不依赖构建产物。
         run: npm run check:docs
 
+      - name: window.pv 桥接契约
+        # bridge.js、渲染层用到的 pv 方法与测试桩必须和 src/shared/bridge-contract.json 一致；
+        # Go 一侧由下面的 go test（TestBridge*）核对。只读源码，不依赖构建产物。
+        run: npm run check:bridge
+
       - name: 构建渲染进程产物
         # 集成测试跑的是真实构建产物（src/renderer/vendor/），不先构建会测到空文件
         run: npm run build

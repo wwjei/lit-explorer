@@ -12,6 +12,7 @@
     "notices": "node mygo/stage-frontend.mjs",
     "audit": "node scripts/audit-report.mjs",
     "check:docs": "node scripts/check-docs.mjs",
+    "check:bridge": "node scripts/check-bridge.mjs",
     "test": "node test/unit.test.cjs && electron test/integration.test.cjs",
     "test:unit": "node test/unit.test.cjs",
     "test:integration": "electron test/integration.test.cjs",

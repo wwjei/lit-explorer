@@ -1,0 +1,31 @@
+{
+ "steps": [
+  {
+   "call": "App.ReferenceDirs",
+   "res": []
+  },
+  {
+   "call": "App.AddReferenceDir",
+   "res": {
+    "dirs": [
+     "$external"
+    ]
+   }
+  },
+  {
+   "call": "App.ReferenceDirs",
+   "res": [
+    "$external"
+   ]
+  },
+  {
+   "call": "App.RemoveReferenceDir",
+   "args": [
+    "$external"
+   ],
+   "res": {
+    "dirs": []
+   }
+  }
+ ]
+}

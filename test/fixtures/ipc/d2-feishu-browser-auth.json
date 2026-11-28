@@ -1,0 +1,252 @@
+{
+ "steps": [
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": []
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "providers",
+   "res": {
+    "value": [
+     {
+      "id": "feishu-drive",
+      "name": "飞书文件夹",
+      "version": "1.0.0",
+      "rootKind": "directory",
+      "defaultRootId": "",
+      "browserAuth": true,
+      "kdocsAuth": false,
+      "inputHint": "粘贴飞书文件夹链接，或填写 folder token",
+      "apiVersion": 1
+     },
+     {
+      "id": "feishu-wiki",
+      "name": "飞书 Wiki 目录",
+      "version": "1.0.0",
+      "rootKind": "directory",
+      "defaultRootId": "",
+      "browserAuth": true,
+      "kdocsAuth": false,
+      "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
+      "apiVersion": 1
+     },
+     {
+      "id": "kdocs-skill",
+      "name": "金山云文档文件夹",
+      "version": "2.7.1",
+      "rootKind": "directory",
+      "defaultRootId": "@my-documents",
+      "browserAuth": false,
+      "kdocsAuth": true,
+      "inputHint": "留空浏览“我的文档”，进入目标文件夹后可加入快捷访问；也可填写文件夹 ID。使用 WPS 个人账号在浏览器确认登录。",
+      "apiVersion": 1
+     }
+    ]
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "authStart",
+   "args": {
+    "mode": "personal"
+   },
+   "res": {
+    "value": {
+     "authId": "$attempt",
+     "phase": "registration",
+     "url": "https://open.feishu.cn/page/cli?user_code=TEST-1234",
+     "userCode": "TEST-1234",
+     "interval": 0.001,
+     "expiresAt": 700000
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "authPoll",
+   "res": {
+    "value": {
+     "authId": "$attempt",
+     "phase": "authorization",
+     "url": "https://accounts.feishu.cn/oauth/authorize?user_code=LOGIN-1234",
+     "userCode": "LOGIN-1234",
+     "interval": 0.001,
+     "expiresAt": 341000
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "authPoll",
+   "res": {
+    "value": {
+     "authId": "$attempt",
+     "phase": "ready",
+     "url": "",
+     "userCode": "",
+     "interval": 0.001,
+     "expiresAt": 341000
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "connect",
+   "args": {
+    "providerId": "feishu-drive",
+    "rootId": "https://tenant.feishu.cn/drive/folder/root",
+    "name": "浏览器授权目录"
+   },
+   "res": {
+    "value": {
+     "id": "mount-1",
+     "providerId": "feishu-drive",
+     "rootId": "root",
+     "rootType": "folder",
+     "name": "浏览器授权目录",
+     "rootKind": "directory",
+     "connected": true
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": [
+     {
+      "id": "mount-1",
+      "providerId": "feishu-drive",
+      "rootId": "root",
+      "rootType": "folder",
+      "name": "浏览器授权目录",
+      "rootKind": "directory",
+      "connected": true
+     }
+    ]
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "args": {
+    "mountId": "mount-1",
+    "nodeId": "root",
+    "cursor": "",
+    "refresh": false
+   },
+   "res": {
+    "value": {
+     "directory": {
+      "id": "root",
+      "name": "浏览器授权目录",
+      "type": "folder",
+      "kind": "directory"
+     },
+     "entries": [
+      {
+       "id": "folderA",
+       "name": "资料",
+       "type": "folder",
+       "url": "",
+       "modifiedAt": "1700000000",
+       "kind": "directory"
+      },
+      {
+       "id": "docA",
+       "name": "设计说明",
+       "type": "docx",
+       "url": "https://tenant.feishu.cn/docx/docA",
+       "modifiedAt": "1700000010",
+       "kind": "document"
+      }
+     ],
+     "nextCursor": "next-page"
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "open",
+   "args": {
+    "mountId": "mount-1",
+    "nodeId": "docA"
+   },
+   "res": {
+    "value": {
+     "name": "设计说明（最新）",
+     "url": "https://tenant.feishu.cn/docx/docA"
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "authStart",
+   "args": {
+    "mode": "application"
+   },
+   "res": {
+    "value": {
+     "authId": "$attempt",
+     "phase": "authorization",
+     "url": "https://accounts.feishu.cn/oauth/authorize?user_code=LOGIN-1234",
+     "userCode": "LOGIN-1234",
+     "interval": 1,
+     "expiresAt": 342000
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "cancel",
+   "res": {
+    "value": true
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "providers",
+   "res": {
+    "value": [
+     {
+      "id": "feishu-drive",
+      "name": "飞书文件夹",
+      "version": "1.0.0",
+      "rootKind": "directory",
+      "defaultRootId": "",
+      "browserAuth": true,
+      "kdocsAuth": false,
+      "inputHint": "粘贴飞书文件夹链接，或填写 folder token",
+      "apiVersion": 1
+     },
+     {
+      "id": "feishu-wiki",
+      "name": "飞书 Wiki 目录",
+      "version": "1.0.0",
+      "rootKind": "directory",
+      "defaultRootId": "",
+      "browserAuth": true,
+      "kdocsAuth": false,
+      "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
+      "apiVersion": 1
+     },
+     {
+      "id": "kdocs-skill",
+      "name": "金山云文档文件夹",
+      "version": "2.7.1",
+      "rootKind": "directory",
+      "defaultRootId": "@my-documents",
+      "browserAuth": false,
+      "kdocsAuth": true,
+      "inputHint": "留空浏览“我的文档”，进入目标文件夹后可加入快捷访问；也可填写文件夹 ID。使用 WPS 个人账号在浏览器确认登录。",
+      "apiVersion": 1
+     }
+    ]
+   }
+  }
+ ]
+}

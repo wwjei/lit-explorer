@@ -1,0 +1,31 @@
+{
+ "steps": [
+  {
+   "call": "App.ResolveImages",
+   "args": [
+    "$doc",
+    [
+     "figures/ok.png",
+     "../outside/secret.png",
+     "figures/nope.png"
+    ]
+   ],
+   "res": {
+    "items": [
+     {
+      "src": "figures/ok.png",
+      "url": "$url"
+     },
+     {
+      "src": "../outside/secret.png",
+      "error": "EACCES_ROOT"
+     },
+     {
+      "src": "figures/nope.png",
+      "error": "ENOENT"
+     }
+    ]
+   }
+  }
+ ]
+}
