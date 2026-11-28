@@ -15,9 +15,9 @@ import (
 type directoryRoundTrip func(*http.Request) (*http.Response, error)
 
 func (fn directoryRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
-func TestDirectoryPluginFeishuContract(t *testing.T) {
+func TestDirectoryPluginDriveContract(t *testing.T) {
 	isolateState(t)
-	bytes, err := os.ReadFile("testdata/feishu-directory.json")
+	bytes, err := os.ReadFile("testdata/directory-drive.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,13 +25,13 @@ func TestDirectoryPluginFeishuContract(t *testing.T) {
 	if err := json.Unmarshal(bytes, &fixtures); err != nil {
 		t.Fatal(err)
 	}
-	s := newDirectoryPlugins()
+	s := dpNewService()
 	s.activate("project-a")
 	calls := 0
 	mode := "normal"
 	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
 		calls++
-		if req.URL.Host != "open.feishu.cn" || req.Header.Get("Authorization") != "Bearer fixture-secret" {
+		if req.URL.Host != "api.example.com" || req.Header.Get("Authorization") != "Bearer fixture-secret" {
 			t.Fatalf("unexpected request: %s", req.URL)
 		}
 		if mode == "auth" {
@@ -51,7 +51,7 @@ func TestDirectoryPluginFeishuContract(t *testing.T) {
 			}
 			response = fixtures["details"]
 			if mode == "unsafe" {
-				response = json.RawMessage(strings.ReplaceAll(string(response), "tenant.feishu.cn", "feishu.cn.evil.example"))
+				response = json.RawMessage(strings.ReplaceAll(string(response), "tenant.example.com", "example.com.evil.example"))
 			}
 		} else if req.URL.Query().Get("page_token") != "" {
 			response = fixtures["lastPage"]
@@ -60,7 +60,7 @@ func TestDirectoryPluginFeishuContract(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(response)))}, nil
 	})
-	result, err := s.connect(map[string]any{"providerId": "feishu-drive", "rootId": "root", "name": "资料", "token": "fixture-secret"})
+	result, err := s.connect(map[string]any{"providerId": "fixture-drive", "rootId": "root", "name": "资料", "token": "fixture-secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestDirectoryPluginFeishuContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail, err := s.details(mountID, "docA")
-	if err != nil || detail.URL != "https://tenant.feishu.cn/docx/docA" {
+	if err != nil || detail.URL != "https://tenant.example.com/docx/docA" {
 		t.Fatalf("detail: %v %v", detail, err)
 	}
 	mode = "unsafe"
@@ -132,13 +132,13 @@ func TestDirectoryPluginFeishuContract(t *testing.T) {
 
 func TestDirectoryPluginDocumentAndWiki(t *testing.T) {
 	isolateState(t)
-	data, err := os.ReadFile("testdata/feishu-directory.json")
+	data, err := os.ReadFile("testdata/directory-drive.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fixtures := map[string]json.RawMessage{}
 	json.Unmarshal(data, &fixtures)
-	s := newDirectoryPlugins()
+	s := dpNewService()
 	s.activate("specific")
 	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
 		var response []byte
@@ -160,16 +160,16 @@ func TestDirectoryPluginDocumentAndWiki(t *testing.T) {
 				t.Fatalf("metadata body: %v", err)
 			}
 			doc := body.Docs[0]
-			response, _ = json.Marshal(map[string]any{"code": 0, "data": map[string]any{"metas": []any{map[string]any{"doc_token": doc.Token, "doc_type": doc.Type, "title": "在线文档", "url": "https://tenant.feishu.cn/docx/" + doc.Token}}}})
+			response, _ = json.Marshal(map[string]any{"code": 0, "data": map[string]any{"metas": []any{map[string]any{"doc_token": doc.Token, "doc_type": doc.Type, "title": "在线文档", "url": "https://tenant.example.com/docx/" + doc.Token}}}})
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(response)))}, nil
 	})
-	for _, providerID := range []string{"feishu-document", "feishu-wiki-document"} {
+	for _, providerID := range []string{"fixture-document", "fixture-wiki-document"} {
 		if _, err := s.connect(map[string]any{"providerId": providerID, "rootId": "docA", "token": "fixture-secret"}); err == nil {
 			t.Fatal("single document provider still available")
 		}
 	}
-	wiki, err := s.connect(map[string]any{"providerId": "feishu-wiki", "rootId": "https://tenant.feishu.cn/wiki/wikiRoot", "name": "Wiki目录", "token": "fixture-secret"})
+	wiki, err := s.connect(map[string]any{"providerId": "fixture-wiki", "rootId": "https://tenant.example.com/wiki/wikiRoot", "name": "Wiki目录", "token": "fixture-secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestDirectoryPluginDocumentAndWiki(t *testing.T) {
 
 func TestDirectoryFolderCacheRefresh(t *testing.T) {
 	isolateState(t)
-	bytes, err := os.ReadFile("testdata/feishu-directory.json")
+	bytes, err := os.ReadFile("testdata/directory-drive.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestDirectoryFolderCacheRefresh(t *testing.T) {
 	if err := json.Unmarshal(bytes, &fixtures); err != nil {
 		t.Fatal(err)
 	}
-	s := newDirectoryPlugins()
+	s := dpNewService()
 	s.activate("cache")
 	var calls atomic.Int32
 	var revision atomic.Int32
@@ -227,7 +227,7 @@ func TestDirectoryFolderCacheRefresh(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response))}, nil
 	})
-	result, err := s.connect(map[string]any{"providerId": "feishu-drive", "rootId": "root", "name": "cache", "token": "fixture"})
+	result, err := s.connect(map[string]any{"providerId": "fixture-drive", "rootId": "root", "name": "cache", "token": "fixture"})
 	if err != nil {
 		t.Fatal(err)
 	}

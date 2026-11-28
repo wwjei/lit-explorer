@@ -16,7 +16,7 @@ import (
 
 func dpFixtures(t *testing.T) map[string]json.RawMessage {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/feishu-directory.json")
+	raw, err := os.ReadFile("testdata/directory-drive.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,6 +25,31 @@ func dpFixtures(t *testing.T) map[string]json.RawMessage {
 		t.Fatal(err)
 	}
 	return fixtures
+}
+
+// dpNewService 在内置的金山目录之外挂载 testdata 中的通用 HTTP 目录样例，
+// 用来覆盖通用目录协议的分页、缓存与取消语义。
+func dpNewService() *directoryPluginService {
+	s := newDirectoryPlugins()
+	raw, err := os.ReadFile("testdata/fixture-providers.json")
+	if err != nil {
+		panic(err)
+	}
+	s.providers, s.providerOrder = map[string]directoryProvider{}, nil
+	s.loadCatalog(raw)
+	kdocs, err := frontendFS.ReadFile("frontend/src/shared/directory-providers.json")
+	if err != nil {
+		panic(err)
+	}
+	s.loadCatalog(kdocs)
+	return s
+}
+
+func errCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func dpResponse(status int, body string) *http.Response {
@@ -58,7 +83,7 @@ type dpDriveHarness struct {
 func dpNewDrive(t *testing.T, project string) *dpDriveHarness {
 	t.Helper()
 	fixtures := dpFixtures(t)
-	h := &dpDriveHarness{mode: "normal", service: newDirectoryPlugins()}
+	h := &dpDriveHarness{mode: "normal", service: dpNewService()}
 	h.app = &App{directoryPlugins: h.service}
 	h.service.activate(project)
 	h.service.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
@@ -80,7 +105,7 @@ func dpNewDrive(t *testing.T, project string) *dpDriveHarness {
 		case strings.HasSuffix(req.URL.Path, "batch_query"):
 			response = string(fixtures["details"])
 			if h.mode == "unsafe" {
-				response = strings.ReplaceAll(response, "tenant.feishu.cn", "feishu.cn.evil.example")
+				response = strings.ReplaceAll(response, "tenant.example.com", "example.com.evil.example")
 			}
 		case req.URL.Query().Get("folder_token") == "folderA":
 			response = string(fixtures["nestedPage"])
@@ -98,10 +123,10 @@ func TestDirectoryDriveParity(t *testing.T) {
 	s, app := h.service, h.app
 	providers, code := dpCall(app, "providers", nil)
 	dpExpectCode(t, "providers", code, "")
-	if list := providers.([]map[string]any); len(list) == 0 || list[0]["id"] != "feishu-drive" {
-		t.Fatalf("built-in Feishu provider not discoverable: %v", providers)
+	if list := providers.([]map[string]any); len(list) == 0 || list[0]["id"] != "fixture-drive" {
+		t.Fatalf("fixture provider not discoverable: %v", providers)
 	}
-	value, code := dpCall(app, "connect", map[string]any{"providerId": "feishu-drive", "rootId": "root", "name": "资料库", "token": "fixture-secret"})
+	value, code := dpCall(app, "connect", map[string]any{"providerId": "fixture-drive", "rootId": "root", "name": "资料库", "token": "fixture-secret"})
 	dpExpectCode(t, "connect", code, "")
 	id := value.(map[string]any)["id"].(string)
 	persisted, _ := json.Marshal(loadState())
@@ -131,7 +156,7 @@ func TestDirectoryDriveParity(t *testing.T) {
 	value, code = dpCall(app, "open", map[string]any{"mountId": id, "nodeId": "docA"})
 	dpExpectCode(t, "open", code, "")
 	opened := value.(map[string]any)
-	if opened["url"] != "https://tenant.feishu.cn/docx/docA" || opened["name"] != "设计说明（最新）" {
+	if opened["url"] != "https://tenant.example.com/docx/docA" || opened["name"] != "设计说明（最新）" {
 		t.Fatalf("open must refetch the live link and latest title: %v", opened)
 	}
 	last, body := h.requests[len(h.requests)-1], h.bodies[len(h.bodies)-1]
@@ -147,7 +172,7 @@ func TestDirectoryDriveParity(t *testing.T) {
 		t.Fatalf("metadata body: %s", body)
 	}
 	for _, req := range h.requests {
-		if req.URL.Scheme != "https" || req.URL.Host != "open.feishu.cn" || req.Header.Get("Authorization") != "Bearer fixture-secret" {
+		if req.URL.Scheme != "https" || req.URL.Host != "api.example.com" || req.Header.Get("Authorization") != "Bearer fixture-secret" {
 			t.Fatalf("credential boundary: %s %v", req.URL, req.Header)
 		}
 	}
@@ -205,7 +230,7 @@ func TestDirectoryConnectCancellation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			isolateState(t)
-			s := newDirectoryPlugins()
+			s := dpNewService()
 			app := &App{directoryPlugins: s}
 			s.activate("/project-a")
 			started := make(chan struct{}, 1)
@@ -216,7 +241,7 @@ func TestDirectoryConnectCancellation(t *testing.T) {
 			})
 			result := make(chan string, 1)
 			go func() {
-				_, code := dpCall(app, "connect", map[string]any{"providerId": "feishu-drive", "rootId": "root", "name": "等待", "token": "fixture-secret", "attemptId": "attempt-a"})
+				_, code := dpCall(app, "connect", map[string]any{"providerId": "fixture-drive", "rootId": "root", "name": "等待", "token": "fixture-secret", "attemptId": "attempt-a"})
 				result <- code
 			}()
 			waitWorkspace(t, started)
@@ -228,11 +253,14 @@ func TestDirectoryConnectCancellation(t *testing.T) {
 
 func TestDirectoryCatalogContract(t *testing.T) {
 	isolateState(t)
-	base := newDirectoryPlugins()
-	if !reflect.DeepEqual(base.providerOrder, []string{"feishu-drive", "feishu-wiki", "kdocs-skill"}) {
-		t.Fatalf("built-in catalog: %v", base.providerOrder)
+	if builtin := newDirectoryPlugins(); !reflect.DeepEqual(builtin.providerOrder, []string{"kdocs-skill"}) {
+		t.Fatalf("built-in catalog: %v", builtin.providerOrder)
 	}
-	raw, err := frontendFS.ReadFile("frontend/src/shared/directory-providers.json")
+	base := dpNewService()
+	if !reflect.DeepEqual(base.providerOrder, []string{"fixture-drive", "fixture-wiki", "kdocs-skill"}) {
+		t.Fatalf("fixture catalog: %v", base.providerOrder)
+	}
+	raw, err := os.ReadFile("testdata/fixture-providers.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +273,7 @@ func TestDirectoryCatalogContract(t *testing.T) {
 	}
 	load := func(catalog map[string]any) *directoryPluginService {
 		encoded, _ := json.Marshal(catalog)
-		s := newDirectoryPlugins()
+		s := dpNewService()
 		s.providers, s.providerOrder = map[string]directoryProvider{}, nil
 		s.loadCatalog(encoded)
 		return s
@@ -257,11 +285,11 @@ func TestDirectoryCatalogContract(t *testing.T) {
 		t.Fatalf("unknown plugin contract version must not load: %v", got.providerOrder)
 	}
 
-	if _, err := directoryURL("file:///etc/passwd", base.providers["feishu-drive"]); err == nil || err.Error() != "UNSAFE_URL" {
+	if _, err := directoryURL("file:///etc/passwd", base.providers["fixture-drive"]); err == nil || err.Error() != "UNSAFE_URL" {
 		t.Fatalf("local file protocol accepted: %v", err)
 	}
 
-	// 换一组 origin、路径和 JSON 字段，证明宿主没有写死飞书协议。
+	// 换一组 origin、路径和 JSON 字段，证明宿主没有写死某个服务的协议。
 	custom := manifest()
 	p := custom["providers"].([]any)[0].(map[string]any)
 	p["id"], p["name"], p["apiOrigin"] = "fixture-provider", "示例插件", "https://api.example.com"
@@ -297,7 +325,7 @@ func TestDirectoryCatalogContract(t *testing.T) {
 	}
 }
 
-type dpFeishuRequest struct {
+type dpRequest struct {
 	url  *url.URL
 	body string
 }
@@ -305,17 +333,17 @@ type dpFeishuRequest struct {
 func TestDirectoryWikiAndMountLifecycle(t *testing.T) {
 	isolateState(t)
 	fixtures := dpFixtures(t)
-	s := newDirectoryPlugins()
+	s := dpNewService()
 	app := &App{directoryPlugins: s}
 	s.activate("/specific")
-	var seen []dpFeishuRequest
+	var seen []dpRequest
 	s.client.Transport = directoryRoundTrip(func(req *http.Request) (*http.Response, error) {
 		body := ""
 		if req.Body != nil {
 			raw, _ := io.ReadAll(req.Body)
 			body = string(raw)
 		}
-		seen = append(seen, dpFeishuRequest{req.URL, body})
+		seen = append(seen, dpRequest{req.URL, body})
 		switch {
 		case strings.HasSuffix(req.URL.Path, "get_node"):
 			return dpResponse(200, string(fixtures["wikiRoot"])), nil
@@ -336,7 +364,7 @@ func TestDirectoryWikiAndMountLifecycle(t *testing.T) {
 			if doc.Token == "docA" {
 				return dpResponse(200, string(fixtures["details"])), nil
 			}
-			return dpResponse(200, fmt.Sprintf(`{"code":0,"data":{"metas":[{"doc_token":%q,"doc_type":%q,"title":"Wiki 实体 %s","url":"https://tenant.feishu.cn/docx/%s"}]}}`, doc.Token, doc.Type, doc.Token, doc.Token)), nil
+			return dpResponse(200, fmt.Sprintf(`{"code":0,"data":{"metas":[{"doc_token":%q,"doc_type":%q,"title":"Wiki 实体 %s","url":"https://tenant.example.com/docx/%s"}]}}`, doc.Token, doc.Type, doc.Token, doc.Token)), nil
 		case req.URL.Query().Get("folder_token") == "folderA":
 			return dpResponse(200, string(fixtures["nestedPage"])), nil
 		case req.URL.Query().Get("page_token") != "":
@@ -347,16 +375,16 @@ func TestDirectoryWikiAndMountLifecycle(t *testing.T) {
 
 	provided, _ := dpCall(app, "providers", nil)
 	for _, p := range provided.([]map[string]any) {
-		if p["id"] == "feishu-document" || p["id"] == "feishu-wiki-document" {
+		if p["id"] == "fixture-document" || p["id"] == "fixture-wiki-document" {
 			t.Fatalf("single-document entry still offered: %v", p["id"])
 		}
 	}
-	for _, providerID := range []string{"feishu-document", "feishu-wiki-document"} {
+	for _, providerID := range []string{"fixture-document", "fixture-wiki-document"} {
 		_, code := dpCall(app, "connect", map[string]any{"providerId": providerID, "rootId": "docA", "token": "fixture-secret"})
 		dpExpectCode(t, "retired single-document entry "+providerID, code, "BAD_REQUEST")
 	}
 
-	value, code := dpCall(app, "connect", map[string]any{"providerId": "feishu-wiki", "rootId": "https://tenant.feishu.cn/wiki/wikiRoot", "name": "我的 Wiki 目录", "token": "fixture-secret"})
+	value, code := dpCall(app, "connect", map[string]any{"providerId": "fixture-wiki", "rootId": "https://tenant.example.com/wiki/wikiRoot", "name": "我的 Wiki 目录", "token": "fixture-secret"})
 	dpExpectCode(t, "wiki connect", code, "")
 	wiki := value.(map[string]any)
 	wikiID := wiki["id"].(string)
@@ -378,7 +406,7 @@ func TestDirectoryWikiAndMountLifecycle(t *testing.T) {
 	if !scoped {
 		t.Fatal("wiki listing must bind to the resolved space")
 	}
-	for node, expected := range map[string]string{"wikiRoot": "https://tenant.feishu.cn/docx/wikiDocRoot", "wikiChild": "https://tenant.feishu.cn/docx/wikiDocChild"} {
+	for node, expected := range map[string]string{"wikiRoot": "https://tenant.example.com/docx/wikiDocRoot", "wikiChild": "https://tenant.example.com/docx/wikiDocChild"} {
 		value, code = dpCall(app, "open", map[string]any{"mountId": wikiID, "nodeId": node})
 		dpExpectCode(t, "wiki open "+node, code, "")
 		if value.(map[string]any)["url"] != expected {
@@ -390,7 +418,7 @@ func TestDirectoryWikiAndMountLifecycle(t *testing.T) {
 		t.Fatalf("wiki details: %v", value)
 	}
 
-	value, code = dpCall(app, "connect", map[string]any{"providerId": "feishu-drive", "rootId": "https://tenant.feishu.cn/drive/folder/root", "name": "云目录", "token": "fixture-secret"})
+	value, code = dpCall(app, "connect", map[string]any{"providerId": "fixture-drive", "rootId": "https://tenant.example.com/drive/folder/root", "name": "云目录", "token": "fixture-secret"})
 	dpExpectCode(t, "drive connect by link", code, "")
 	driveID := value.(map[string]any)["id"].(string)
 	value, _ = dpCall(app, "details", map[string]any{"mountId": driveID, "nodeId": "docA"})
@@ -414,7 +442,7 @@ func TestDirectoryWikiAndMountLifecycle(t *testing.T) {
 func TestDirectoryCacheLifecycleParity(t *testing.T) {
 	isolateState(t)
 	fixtures := dpFixtures(t)
-	s := newDirectoryPlugins()
+	s := dpNewService()
 	s.activate("/cache")
 	var calls atomic.Int32
 	var cursor atomic.Value
@@ -436,7 +464,7 @@ func TestDirectoryCacheLifecycleParity(t *testing.T) {
 		}
 		return dpResponse(200, strings.ReplaceAll(string(fixtures["firstPage"]), "next-page", cursor.Load().(string))), nil
 	})
-	value, err := s.connect(map[string]any{"providerId": "feishu-drive", "rootId": "root", "name": "cache", "token": "fixture"})
+	value, err := s.connect(map[string]any{"providerId": "fixture-drive", "rootId": "root", "name": "cache", "token": "fixture"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +553,7 @@ func TestDirectoryCacheLifecycleParity(t *testing.T) {
 func TestDirectoryCloudRefreshTargetsOnlyFolder(t *testing.T) {
 	isolateState(t)
 	fixtures := dpFixtures(t)
-	s := newDirectoryPlugins()
+	s := dpNewService()
 	app := &App{directoryPlugins: s}
 	s.activate("/cloud-cache-ui")
 	calls := map[string]int{}
@@ -552,7 +580,7 @@ func TestDirectoryCloudRefreshTargetsOnlyFolder(t *testing.T) {
 		encoded, _ := json.Marshal(data)
 		return dpResponse(200, string(encoded)), nil
 	})
-	value, code := dpCall(app, "connect", map[string]any{"providerId": "feishu-drive", "rootId": "root", "name": "Cache", "token": "fixture"})
+	value, code := dpCall(app, "connect", map[string]any{"providerId": "fixture-drive", "rootId": "root", "name": "Cache", "token": "fixture"})
 	dpExpectCode(t, "connect", code, "")
 	id := value.(map[string]any)["id"].(string)
 	list := func(node string, refresh bool) directoryPage {

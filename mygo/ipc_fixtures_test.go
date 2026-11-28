@@ -144,9 +144,9 @@ func TestIPCFixturesCallRealHostMethods(t *testing.T) {
 
 func TestIPCFixtureProvidersMatchHost(t *testing.T) {
 	isolateState(t)
-	app := &App{directoryPlugins: newDirectoryPlugins()}
+	app := &App{directoryPlugins: dpNewService()}
 	want := map[string]json.RawMessage{}
-	for _, name := range []string{"d1-feishu-folders.json", "d2-feishu-browser-auth.json", "d3-kdocs.json", "d4-cloud-refresh.json"} {
+	for _, name := range []string{"d1-drive-folders.json", "d3-kdocs.json", "d4-cloud-refresh.json"} {
 		for _, step := range loadIPCFixture(t, name) {
 			if step.Method != "providers" {
 				continue
@@ -176,13 +176,13 @@ func TestIPCFixtureProvidersMatchHost(t *testing.T) {
 }
 
 // 回放 D1 里不需要 Wiki 上游的部分：连接、列目录、翻页、详情、打开、移除。
-func TestIPCFixtureFeishuDriveShapes(t *testing.T) {
+func TestIPCFixtureDriveShapes(t *testing.T) {
 	isolateState(t)
 	h := dpNewDrive(t, "/project-ipc")
-	steps := loadIPCFixture(t, "d1-feishu-folders.json")
+	steps := loadIPCFixture(t, "d1-drive-folders.json")
 	ids := map[string]string{}
 	for i, step := range steps {
-		if step.Call != "App.DirectoryCall" || strings.Contains(string(step.Args), "feishu-wiki") || strings.Contains(string(step.Args), "mount-2") {
+		if step.Call != "App.DirectoryCall" || strings.Contains(string(step.Args), "fixture-wiki") || strings.Contains(string(step.Args), "mount-2") {
 			continue
 		}
 		var args map[string]any

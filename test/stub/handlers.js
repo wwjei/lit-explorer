@@ -89,7 +89,7 @@ function substitute(value, subst) {
 /**
  * 按录制好的宿主交互（test/fixtures/ipc/*.json）应答，让云目录等流程不依赖任何宿主实现。
  *
- * 录制里改变状态的调用（connect、authStart、remove、AddReferenceDir……）与 marker 是「事件」，
+ * 录制里改变状态的调用（connect、remove、AddReferenceDir……）与 marker 是「事件」，
  * 每个事件把宿主状态推进一版；只读调用（mounts、providers、list、details、open、ReferenceDirs）
  * 取当前版本里最近一次同参数的录制结果。事件按顺序消费，超出录制次数时重复最后一次
  * （轮询次数不固定）。对不上任何录制的调用返回 STUB_UNMATCHED 并记入 calls。

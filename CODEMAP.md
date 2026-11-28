@@ -39,7 +39,6 @@
 
 - `src/shared/directory-providers.json`：版本化声明、固定 API 域名、目录根与节点映射。
 - `mygo/directory_plugins.go`：`DirectoryCall`、会话/已发现节点/游标授权；48 小时、128 页缓存；刷新文件夹失效其全部分页，版本检查阻止旧响应回填。
-- `mygo/feishu_auth.go` / `src/shared/feishu-auth.json`：实验设备授权、注册、令牌刷新与取消。
 - `mygo/kdocs_plugin.go` / `kdocs_protection_windows.go` / `kdocs_protection_darwin.go` / `src/shared/kdocs-skill.json`：官方浏览器授权、四个读取工具、DPAPI / 钥匙串保护。
 - `mygo/references.go`：原生目录选择授权与项目只读参考根。
 - `pv.list(dir, requestId=0)` 的元信息事件带 requestId，只有当前列接受。
@@ -51,7 +50,7 @@
 - `test/stub/`：Electron 测试台的内存宿主桩。`preload.js` 直接运行 `mygo/bridge.js`，`handlers.js` 给出各 `App.*` 通道的默认应答和录制回放。不是第二个宿主：路径授权、保存冲突等规则只在 Go 测试里验证。
 - `test/fixtures/ipc/`：从真实交互录制的云目录、参考目录、Markdown 图片应答；`mygo/ipc_fixtures_test.go` 逐项核对真实 `App` 的输出形状。
 - `mygo/frontend_test.go`：确认原生入口直接返回 HTML，不产生 WKWebView 自定义协议无法跟随的 index.html 重定向。
-- `mygo/*_test.go`：原生授权、安全边界（`host_boundary_test.go`）、设置白名单与网页地址（`statefile_test.go`）、云目录 / 飞书 / 金山（`*_parity_test.go`）、凭据、缓存、工作区提交、数据迁移、窗口状态；`mygo/testdata/` 是云目录测试夹具。
+- `mygo/*_test.go`：原生授权、安全边界（`host_boundary_test.go`）、设置白名单与网页地址（`statefile_test.go`）、云目录 / 金山（`*_parity_test.go`）、凭据、缓存、工作区提交、数据迁移、窗口状态；`mygo/testdata/` 是云目录测试夹具。
 - `mygo/stage-frontend.mjs`：仅复制 renderer/shared/资源/产品文档，生成 Go + npm 第三方许可；不复制测试宿主。
 - `scripts/run-native.mjs`：Windows / macOS 开发启动；`scripts/run-probe.mjs`：独立 profile 的原生探针。
 

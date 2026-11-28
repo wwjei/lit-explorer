@@ -16,7 +16,7 @@
  *   M1     Markdown 图片：宿主解析出的地址渲染，越界与缺失落成占位
  *   M2     Markdown 元数据与本地链接导航
  *   R2     外部参考目录快捷访问、预览与移除（回放 r2 录制）
- *   D1–D4  云目录：飞书文件夹 / Wiki、浏览器授权、金山、右键刷新（回放 d1–d4 录制）
+ *   D1/D3/D4  云目录：通用文件夹 / Wiki 目录、金山、右键刷新（回放 d1/d3/d4 录制）
  *   R1     全局刷新只重读变化的预览
  *   F1     预览内查找（命中、切到不支持查找的列时自动关、固定时跟过去）
  *   F2     代码块异步高亮后查找命中不丢
@@ -463,7 +463,7 @@ async function main() {
 
   await run('D1', '云目录插件：文件夹与 Wiki 快捷项', async () => {
     const f=await prepare(); const runPage=await renderer();
-    const replay=stub.replay(ipcMain, ipcFixture('d1-feishu-folders.json'));
+    const replay=stub.replay(ipcMain, ipcFixture('d1-drive-folders.json'));
     stubList(f.ws,['cloud-placeholder.md']);stubRead(()=>({text:'# LOCAL',size:7}));
     openWorkspace(f.ws);
     const result=await runPage(`(async()=>{
@@ -479,7 +479,7 @@ async function main() {
       [...document.querySelectorAll('.row:not(.fav-row)')].find(e=>e.textContent.includes('cloud-placeholder.md')).click();
       await waitFor(()=>document.querySelector('.prose')?.textContent.includes('LOCAL'));
       PV.pane.pinCurrent();
-      const cleared=await connect('feishu-drive','https://tenant.feishu.cn/drive/folder/root','云目录');
+      const cleared=await connect('fixture-drive','https://tenant.example.com/drive/folder/root','云目录');
       await waitFor(()=>document.querySelectorAll('.cloud-entry').length===2);
       document.querySelector('[data-cloud-entry="0"]').click();
       await waitFor(()=>document.querySelector('.cloud-entries')?.textContent.includes('接口'));
@@ -495,8 +495,8 @@ async function main() {
       await waitFor(()=>!document.querySelector('.cloud-dialog[open]') && document.querySelector('.pv-nm')?.textContent.includes('最新'));
       const preview=true;
       PV.pane.pinCurrent();
-      const noSignedUrls=!JSON.stringify(PV.pane.layoutSnapshot()).includes('feishu.cn');
-      await connect('feishu-wiki','https://tenant.feishu.cn/wiki/wikiRoot','Wiki目录');
+      const noSignedUrls=!JSON.stringify(PV.pane.layoutSnapshot()).includes('example.com');
+      await connect('fixture-wiki','https://tenant.example.com/wiki/wikiRoot','Wiki目录');
       await waitFor(()=>document.querySelector('.cloud-entry')?.textContent.includes('子文档'));
       const wiki=true;
       const rootOpens=!document.querySelector('[data-cloud-current-document]').hidden;
@@ -521,45 +521,6 @@ async function main() {
     stub.install(ipcMain,['directoryCall']);
     await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');
     await clearPinnedColumns(runPage);
-  });
-
-  await run('D2', '飞书浏览器授权连接文件夹与关闭取消', async () => {
-    const f=await prepare(), runPage=await renderer();
-    const replay=stub.replay(ipcMain, ipcFixture('d2-feishu-browser-auth.json'));
-    const opened=[], settings=[];
-    stub.handle(ipcMain,'openExternalUrl',(_e,url)=>{opened.push(url);return {ok:true};});
-    stub.handle(ipcMain,'setState',(_e,changes)=>{settings.push(changes);return {};});
-    stubList(f.ws,['auth-placeholder.md']);stubRead(()=>({text:'# AUTH',size:6}));
-    openWorkspace(f.ws);
-    const result=await runPage(`(async()=>{
-      await waitFor(()=>document.querySelector('.row:not(.fav-row)')?.textContent.includes('auth-placeholder.md'));
-      document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();
-      const form=document.querySelector('.cloud-connect');
-      form.elements.providerId.value='feishu-drive'; form.elements.rootId.value='https://tenant.feishu.cn/drive/folder/root';
-      form.elements.name.value='浏览器授权目录'; form.requestSubmit();
-      await waitFor(()=>document.querySelectorAll('.cloud-entry').length===2);
-      document.querySelector('[data-cloud-entry="1"]').click();
-      await waitFor(()=>!document.querySelector('dialog.cloud-dialog').open);
-      return {noSecret:!document.body.textContent.includes('access-fixture'), preview:PV.pane.allPanes().some(p=>p.node?.url?.includes('/docx/docA'))};
-    })()`);
-    eq('注册与授权分别打开官方浏览器页面',opened.length,2);
-    ok('两次确认后打开具体文档',result.preview,result);
-    ok('访问令牌未进入界面',result.noSecret,result);
-    await runPage(`(async()=>{
-      document.querySelector('[data-network-add]').click();document.querySelector('[data-cloud-add]').click();const form=document.querySelector('.cloud-connect');
-      form.elements.rootId.value='root';form.elements.authMode.value='application';form.elements.authMode.dispatchEvent(new Event('change'));
-      form.elements.appId.value='cli_fixture';form.elements.appSecret.value='own-secret';form.requestSubmit();
-      await waitFor(()=>document.querySelector('.cloud-message')?.textContent.includes('确认云文档'));
-      if(form.elements.appSecret.value!=='') throw Error('secret not cleared');
-      document.querySelector('[data-cloud-close]').click();
-    })()`);
-    await waitPage(runPage,`!document.querySelector('dialog.cloud-dialog').open`);
-    await runPage("pv.directoryCall('providers')");
-    ok('关闭表单取消待授权流程',replay.calls.some((c)=>c.method==='cancel'));
-    ok('应用密钥不写入设置',!JSON.stringify(settings).includes('own-secret'));
-    eqJson('页面发出的调用都对得上宿主录制',replay.unmatched(),[]);
-    stub.install(ipcMain,['openExternalUrl','setState','directoryCall']);
-    await runPage('PV.cloud.setProject('+JSON.stringify(f.ws)+')');await clearPinnedColumns(runPage);
   });
 
   await run('D3', '金山内置授权、目录快捷项与网页预览', async () => {
@@ -587,7 +548,7 @@ async function main() {
       await waitFor(()=>document.querySelectorAll('.cloud-fav').length===1);
       document.querySelector('.cloud-fav').click();await waitFor(()=>document.querySelector('.cloud-entry')?.textContent.includes('接口说明'));
       document.querySelector('[data-cloud-entry="0"]').click();await waitFor(()=>!document.querySelector('dialog.cloud-dialog').open);
-      return {browserLogin,onlyFolders:!options.includes('feishu-document')&&!options.includes('feishu-wiki-document'),preview:PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/fixtureDoc'),noSignedUrls:!JSON.stringify(PV.pane.layoutSnapshot()).includes('kdocs.cn'),noToken:!document.body.textContent.includes('skill-fixture-secret')};
+      return {browserLogin,onlyFolders:!options.includes('fixture-document')&&!options.includes('fixture-wiki-document'),preview:PV.pane.allPanes().some(p=>p.node?.url==='https://www.kdocs.cn/l/fixtureDoc'),noSignedUrls:!JSON.stringify(PV.pane.layoutSnapshot()).includes('kdocs.cn'),noToken:!document.body.textContent.includes('skill-fixture-secret')};
     })()`);
     ok('金山无需手动 token，使用浏览器登录',result.browserLogin,result);
     ok('浏览器只打开官方授权引导页',opened.length===1&&opened[0].startsWith('https://mcp-center.wps.cn/kdocs-auth/auth-guide?auth_code='),opened);

@@ -13,23 +13,21 @@
    "res": {
     "value": [
      {
-      "id": "feishu-drive",
-      "name": "飞书文件夹",
+      "id": "fixture-drive",
+      "name": "示例文件夹",
       "version": "1.0.0",
       "rootKind": "directory",
       "defaultRootId": "",
-      "browserAuth": true,
       "kdocsAuth": false,
-      "inputHint": "粘贴飞书文件夹链接，或填写 folder token",
+      "inputHint": "粘贴示例文件夹链接，或填写 folder token",
       "apiVersion": 1
      },
      {
-      "id": "feishu-wiki",
-      "name": "飞书 Wiki 目录",
+      "id": "fixture-wiki",
+      "name": "示例 Wiki 目录",
       "version": "1.0.0",
       "rootKind": "directory",
       "defaultRootId": "",
-      "browserAuth": true,
       "kdocsAuth": false,
       "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
       "apiVersion": 1
@@ -40,7 +38,6 @@
       "version": "2.7.1",
       "rootKind": "directory",
       "defaultRootId": "@my-documents",
-      "browserAuth": false,
       "kdocsAuth": true,
       "inputHint": "留空浏览“我的文档”，进入目标文件夹后可加入快捷访问；也可填写文件夹 ID。使用 WPS 个人账号在浏览器确认登录。",
       "apiVersion": 1
@@ -52,14 +49,14 @@
    "call": "App.DirectoryCall",
    "method": "connect",
    "args": {
-    "providerId": "feishu-drive",
-    "rootId": "https://tenant.feishu.cn/drive/folder/root",
+    "providerId": "fixture-drive",
+    "rootId": "https://tenant.example.com/drive/folder/root",
     "name": "云目录"
    },
    "res": {
     "value": {
      "id": "mount-1",
-     "providerId": "feishu-drive",
+     "providerId": "fixture-drive",
      "rootId": "root",
      "rootType": "folder",
      "name": "云目录",
@@ -75,7 +72,7 @@
     "value": [
      {
       "id": "mount-1",
-      "providerId": "feishu-drive",
+      "providerId": "fixture-drive",
       "rootId": "root",
       "rootType": "folder",
       "name": "云目录",
@@ -115,7 +112,7 @@
        "id": "docA",
        "name": "设计说明",
        "type": "docx",
-       "url": "https://tenant.feishu.cn/docx/docA",
+       "url": "https://tenant.example.com/docx/docA",
        "modifiedAt": "1700000010",
        "kind": "document"
       }
@@ -187,7 +184,7 @@
        "id": "docA",
        "name": "设计说明",
        "type": "docx",
-       "url": "https://tenant.feishu.cn/docx/docA",
+       "url": "https://tenant.example.com/docx/docA",
        "modifiedAt": "1700000010",
        "kind": "document"
       }
@@ -239,7 +236,7 @@
      "id": "docA",
      "name": "设计说明（最新）",
      "type": "docx",
-     "url": "https://tenant.feishu.cn/docx/docA",
+     "url": "https://tenant.example.com/docx/docA",
      "modifiedAt": "1700000030",
      "kind": "document"
     }
@@ -255,7 +252,7 @@
    "res": {
     "value": {
      "name": "设计说明（最新）",
-     "url": "https://tenant.feishu.cn/docx/docA"
+     "url": "https://tenant.example.com/docx/docA"
     }
    }
   },
@@ -263,14 +260,14 @@
    "call": "App.DirectoryCall",
    "method": "connect",
    "args": {
-    "providerId": "feishu-wiki",
-    "rootId": "https://tenant.feishu.cn/wiki/wikiRoot",
+    "providerId": "fixture-wiki",
+    "rootId": "https://tenant.example.com/wiki/wikiRoot",
     "name": "Wiki目录"
    },
    "res": {
     "value": {
      "id": "mount-2",
-     "providerId": "feishu-wiki",
+     "providerId": "fixture-wiki",
      "rootId": "wikiRoot",
      "rootType": "wiki",
      "name": "Wiki目录",
@@ -286,7 +283,7 @@
     "value": [
      {
       "id": "mount-1",
-      "providerId": "feishu-drive",
+      "providerId": "fixture-drive",
       "rootId": "root",
       "rootType": "folder",
       "name": "云目录",
@@ -295,7 +292,7 @@
      },
      {
       "id": "mount-2",
-      "providerId": "feishu-wiki",
+      "providerId": "fixture-wiki",
       "rootId": "wikiRoot",
       "rootType": "wiki",
       "name": "Wiki目录",
@@ -354,7 +351,7 @@
    "res": {
     "value": {
      "name": "Wiki 实体 wikiDocRoot",
-     "url": "https://tenant.feishu.cn/docx/wikiDocRoot"
+     "url": "https://tenant.example.com/docx/wikiDocRoot"
     }
    }
   },
@@ -407,7 +404,7 @@
    "res": {
     "value": {
      "name": "Wiki 实体 wikiDocChild",
-     "url": "https://tenant.feishu.cn/docx/wikiDocChild"
+     "url": "https://tenant.example.com/docx/wikiDocChild"
     }
    }
   },
@@ -428,7 +425,7 @@
     "value": [
      {
       "id": "mount-2",
-      "providerId": "feishu-wiki",
+      "providerId": "fixture-wiki",
       "rootId": "wikiRoot",
       "rootType": "wiki",
       "name": "Wiki目录",

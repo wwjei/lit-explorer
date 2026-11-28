@@ -107,7 +107,7 @@ func TestKdocsDirectoryParity(t *testing.T) {
 			descriptor = p
 		}
 	}
-	if descriptor == nil || descriptor["kdocsAuth"] != true || descriptor["browserAuth"] != false {
+	if descriptor == nil || descriptor["kdocsAuth"] != true {
 		t.Fatalf("Kdocs must use its dedicated browser authorization: %v", descriptor)
 	}
 	h.login(t, "login")
@@ -328,7 +328,7 @@ func TestKdocsNativeAuthorizationParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	callsBefore := h.calls
-	if _, err = plugin.invoke(context.Background(), "list", directoryNode{ID: "@my-documents"}, "", beforeIdentity); fsCode(err) != "AUTH_REQUIRED" || h.calls != callsBefore {
+	if _, err = plugin.invoke(context.Background(), "list", directoryNode{ID: "@my-documents"}, "", beforeIdentity); errCode(err) != "AUTH_REQUIRED" || h.calls != callsBefore {
 		t.Fatalf("an old connection must not borrow the new account's credential: %v", err)
 	}
 	if now, err := plugin.identity(context.Background()); err != nil || now == beforeIdentity {
@@ -341,7 +341,7 @@ func TestKdocsNativeAuthorizationParity(t *testing.T) {
 		}
 		h.queue(test.reply)
 		h.clock = h.clock.Add(time.Second)
-		if _, err = plugin.poll(test.id); fsCode(err) != test.code {
+		if _, err = plugin.poll(test.id); errCode(err) != test.code {
 			t.Fatalf("%s: %v", test.id, err)
 		}
 	}
@@ -349,14 +349,14 @@ func TestKdocsNativeAuthorizationParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.clock = h.clock.Add(301 * time.Second)
-	if _, err = plugin.poll("expired"); fsCode(err) != "AUTH_EXPIRED" {
+	if _, err = plugin.poll("expired"); errCode(err) != "AUTH_EXPIRED" {
 		t.Fatalf("an authorization code lives five minutes: %v", err)
 	}
 	if _, err = plugin.start(map[string]any{"attemptId": "closed", "forceLogin": true}); err != nil {
 		t.Fatal(err)
 	}
 	plugin.clear()
-	if _, err = plugin.poll("closed"); fsCode(err) != "AUTH_REQUIRED" {
+	if _, err = plugin.poll("closed"); errCode(err) != "AUTH_REQUIRED" {
 		t.Fatalf("a project switch must cancel the pending authorization: %v", err)
 	}
 }
@@ -399,7 +399,7 @@ func TestKdocsSystemProtectionByPlatform(t *testing.T) {
 			t.Fatalf("round trip: %q %v", opened, err)
 		}
 	default:
-		if fsCode(err) != "CREDENTIAL_STORAGE" {
+		if errCode(err) != "CREDENTIAL_STORAGE" {
 			t.Fatalf("platforms without a system protector must refuse to store: %v", err)
 		}
 		h := kdNewPlugin(t)
@@ -438,7 +438,7 @@ func TestKdocsCloseAbortsInFlightExchange(t *testing.T) {
 	go func() { _, err := plugin.poll("pending"); result <- err }()
 	waitWorkspace(t, reached)
 	plugin.clear()
-	if err := waitWorkspace(t, result); fsCode(err) != "SUPERSEDED" {
+	if err := waitWorkspace(t, result); errCode(err) != "SUPERSEDED" {
 		t.Fatalf("closing the authorization must abort the request: %v", err)
 	}
 }
