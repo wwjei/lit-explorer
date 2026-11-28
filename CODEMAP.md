@@ -4,7 +4,7 @@
 
 ## 启动、安装与状态
 
-- `mygo/main.go`：应用、窗口、桥接、工作区提交、网页视图、原生菜单与预览服务。
+- `mygo/main.go`：应用入口、窗口创建与几何；同包按职责拆分：`workspace.go`（工作区提交）、`files.go`（文件系统调用与预览服务）、`webviews.go`（网页子视图）、`system.go`（系统打开 / 项目图标）、`window_menu.go`（窗口状态、原生菜单）。
 - `src/shared/product.json`：产品名称、构建 slug、稳定技术标识。
 - `mygo/product_data.go`：首次升级迁移设置与兼容密文；不覆盖新数据或复制不兼容凭据。
 - `mygo/statefile.go`：设置白名单、项目、收藏、布局与原子持久化。

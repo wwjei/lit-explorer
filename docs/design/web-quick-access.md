@@ -120,7 +120,7 @@ function sanitizeWebUrl(raw) {
 
 ## 5. 预览集成
 
-- 主进程由 `mygo/main.go` 的 `syncWebViews` / `desiredWebViews` 和 `mygo/childwebview.go` 持有 `Map<url, { view, rect, visible, loaded, failed }>`；
+- 主进程由 `mygo/webviews.go` 的 `syncWebViews` / `desiredWebViews` 和 `mygo/childwebview.go` 持有 `Map<url, { view, rect, visible, loaded, failed }>`；
 - 新增 `kind: 'web'` 的预览节点；`preview-body.js` 只画一个加载 / 失败占位区和头部，
   真实页面由主进程的 `WebContentsView` 覆盖在窗格正文上；
 - 渲染进程通过 `web:sync` 声明式提交
