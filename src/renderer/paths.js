@@ -90,7 +90,6 @@
       }
       return parts.join('/');
     },
-    norm: norm,
     key: key,
     same: same,
     baseName: baseName,
