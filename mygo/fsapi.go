@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -521,7 +522,7 @@ func writeSvgFile(path, content string, expectedSize int64, expectedMtime float6
 	if !hasBaseline {
 		return map[string]any{"error": "EBAD_BASELINE", "message": "缺少保存前的版本基线"}
 	}
-	if st.Size() != expectedSize || absFloat(mtimeMs(st)-expectedMtime) > 0.5 {
+	if st.Size() != expectedSize || math.Abs(mtimeMs(st)-expectedMtime) > 0.5 {
 		return map[string]any{"error": "CONFLICT", "size": st.Size(), "mtime": mtimeMs(st)}
 	}
 	// 随机独占创建，避免覆盖已有临时文件或沿其硬链接写到工作区外。
@@ -549,11 +550,4 @@ func writeSvgFile(path, content string, expectedSize int64, expectedMtime float6
 		return map[string]any{"error": "EWRITE", "message": err.Error()}
 	}
 	return map[string]any{"ok": true, "path": abs, "size": after.Size(), "mtime": mtimeMs(after)}
-}
-
-func absFloat(v float64) float64 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }

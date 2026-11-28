@@ -5,6 +5,7 @@ package main
 // 内嵌网页由 fork 的 ChildWebView 承载，状态与可见性在 UI 线程上同步。
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
@@ -939,28 +940,24 @@ func (a *App) PickProjectIcon() map[string]any {
 	if err != nil || img == nil {
 		return map[string]any{"error": "BAD_IMAGE"}
 	}
-	b := img.Bounds()
-	scale := 64.0 / float64(maxInt(b.Dx(), b.Dy()))
-	dst := image.NewRGBA(image.Rect(0, 0, maxInt(1, int(float64(b.Dx())*scale)), maxInt(1, int(float64(b.Dy())*scale))))
-	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Over, nil)
-	var buf strings.Builder
-	if err := png.Encode(&stringWriter{&buf}, dst); err != nil {
+	dataURL, err := iconDataURL(img)
+	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
-	return map[string]any{"dataUrl": "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte(buf.String()))}
+	return map[string]any{"dataUrl": dataURL}
 }
 
-type stringWriter struct{ b *strings.Builder }
-
-func (s *stringWriter) Write(p []byte) (int, error) {
-	return s.b.Write(p)
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
+// iconDataURL 把图片等比缩到最长边 64px 并编码成 PNG data URL。
+func iconDataURL(img image.Image) (string, error) {
+	b := img.Bounds()
+	scale := 64.0 / float64(max(b.Dx(), b.Dy()))
+	dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(b.Dx())*scale)), max(1, int(float64(b.Dy())*scale))))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Over, nil)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dst); err != nil {
+		return "", err
 	}
-	return b
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
 
 /* ------------------------------------------------------------------ *

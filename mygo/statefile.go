@@ -268,12 +268,12 @@ func sanitizeLayout(value any) any {
 			}
 			pins = append(pins, map[string]any{
 				"w":     pinnedWidth(col["w"]),
-				"split": clampNumF(col["split"], 0.2, 0.8),
+				"split": clampNum(col["split"], 0.2, 0.8, 0.5),
 				"panes": panes,
 			})
 		}
 	}
-	mainFloor := int(clampNum(layout["mainFloor"], 0, 10000))
+	mainFloor := int(clampNum(layout["mainFloor"], 0, 10000, 0))
 	if len(pins) == 0 && mainFloor == 0 {
 		return nil
 	}
@@ -302,7 +302,7 @@ func sanitizePinnedPane(value any) any {
 	if raw["mode"] == "source" {
 		mode = "source"
 	}
-	zoom := clampNumF(raw["zoom"], 0, 8)
+	zoom := clampNum(raw["zoom"], 0, 8, 4)
 	continuous := raw["continuous"] == true
 	if raw["kind"] == "web" || raw["url"] != nil {
 		rawURL, _ := raw["url"].(string)
@@ -479,18 +479,11 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-func clampNum(v any, min, max float64) float64 {
+func clampNum(v any, min, max, fallback float64) float64 {
 	if n, ok := number(v); ok {
 		return clamp(n, min, max)
 	}
-	return 0
-}
-
-func clampNumF(v any, min, max float64) float64 {
-	if n, ok := number(v); ok {
-		return clamp(n, min, max)
-	}
-	return (min + max) / 2
+	return fallback
 }
 
 func clamp(v, min, max float64) float64 {
