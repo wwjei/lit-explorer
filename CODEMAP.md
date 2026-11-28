@@ -38,7 +38,7 @@
 ## 云目录
 
 - `src/shared/directory-providers.json`：版本化声明、固定 API 域名、目录根与节点映射。
-- `mygo/directory_plugins.go`：`DirectoryCall`、会话/已发现节点/游标授权；48 小时、128 页缓存；刷新文件夹失效其全部分页，版本检查阻止旧响应回填。
+- `mygo/directory_*.go`：`DirectoryCall`（`directory_bridge.go`）、会话/已发现节点/游标授权；48 小时、128 页缓存；刷新文件夹失效其全部分页，版本检查阻止旧响应回填。
 - `mygo/kdocs_plugin.go` / `kdocs_protection_windows.go` / `kdocs_protection_darwin.go` / `src/shared/kdocs-skill.json`：官方浏览器授权、四个读取工具、DPAPI / 钥匙串保护。
 - `mygo/references.go`：原生目录选择授权与项目只读参考根。
 - `pv.list(dir, requestId=0)` 的元信息事件带 requestId，只有当前列接受。
