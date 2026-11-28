@@ -138,7 +138,9 @@ func realPath(target string) (string, error) {
 	for {
 		real, err := filepath.EvalSymlinks(probe)
 		if err == nil {
-			real = resolveMountPoints(real)
+			if real, err = resolveMountPoints(real); err != nil {
+				return "", err
+			}
 			for i := len(tail) - 1; i >= 0; i-- {
 				real = filepath.Join(real, tail[i])
 			}

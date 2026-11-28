@@ -142,6 +142,18 @@ func TestNormalizeWebURL(t *testing.T) {
 	}
 }
 
+func TestWebHostAcceptsLiteralPercent(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://www.a.example/#100%": "a.example",
+		"https://a.example/x%2":       "a.example",
+		"https://a%b.example/":        "",
+	} {
+		if got := webHost(in); got != want {
+			t.Errorf("webHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestSanitizeFavorites(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "a.md")
 	out := sanitizeFavorites(map[string]any{

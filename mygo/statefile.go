@@ -484,8 +484,8 @@ func markLonePercents(s string) string {
 
 // webHost 是名称留空时的默认名：去掉 www. 的主机名。
 func webHost(pageURL string) string {
-	u, err := url.Parse(pageURL)
-	if err != nil {
+	u, err := url.Parse(markLonePercents(pageURL))
+	if err != nil || strings.Contains(u.Host, lonePercentMark) {
 		return ""
 	}
 	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")

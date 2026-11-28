@@ -2,4 +2,4 @@
 
 package main
 
-func resolveMountPoints(path string) string { return path }
+func resolveMountPoints(path string) (string, error) { return path, nil }
