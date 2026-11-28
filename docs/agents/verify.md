@@ -6,8 +6,10 @@ npm test                    # 渲染器纯逻辑 + Electron 测试工具中的�
 npm run check:docs
 npm run check:bridge          # window.pv 契约：Go、bridge.js、渲染层、测试桩
 node mygo/stage-frontend.mjs
-cd mygo && go test ./... && go build .
+cd mygo && gofmt -l . && go vet ./... && go test ./... && go build .
 ```
+
+CI 的「静态检查」任务在 Linux 上跑 `check:docs`、`check:bridge`、`gofmt`、三个平台的 `go vet`；Windows 任务跑其余测试。
 
 没有 Node 宿主：Electron 测试用 `test/stub/` 的内存桩模拟 `window.pv`，路径授权、设置白名单、保存冲突、
 云目录与授权等系统边界只由 Go 测试验证（`mygo/host_boundary_test.go`、`statefile_test.go`、`*_parity_test.go`）。
