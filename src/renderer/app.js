@@ -1063,7 +1063,7 @@
     const levels = Array.isArray(nav && nav.path) ? nav.path : [];
     let start = 1;
     // 旧快照把收藏目录当成了根；迁移成「项目根 + 右侧收藏目录」，左栏保持本地根。
-    if (levels[0] && !PV.projects.samePath(levels[0], state.root) && rootForPath(levels[0])) {
+    if (levels[0] && !PV.paths.same(levels[0], state.root) && rootForPath(levels[0])) {
       state.path = [
         state.path[0] || { name: state.rootName, path: state.root, isDir: true, kind: 'folder' },
         { name: PV.paths.baseName(levels[0]), path: levels[0], isDir: true, kind: 'folder' }
@@ -1080,10 +1080,10 @@
       if (!navigationCurrent(transaction)) return;
       const col = state.cols[i - 1];
       let node = col && col.state === 'ready' && col.entries
-        ? col.entries.find((e) => e.isDir && PV.projects.samePath(e.path, levels[i]))
+        ? col.entries.find((e) => e.isDir && PV.paths.same(e.path, levels[i]))
         : null;
       // 收藏的是深层目录或参考目录：它不在上一栏里，直接作为右侧第一栏读入。
-      if (!node && i === 1 && !PV.projects.samePath(levels[i], state.root) && rootForPath(levels[i])) {
+      if (!node && i === 1 && !PV.paths.same(levels[i], state.root) && rootForPath(levels[i])) {
         node = { name: PV.paths.baseName(levels[i]), path: levels[i], isDir: true, kind: 'folder' };
         state.path.push(node);
         render();
@@ -1102,7 +1102,7 @@
       const col = state.cols[ci];
       let restored = false;
       if (col && col.state === 'ready' && col.entries) {
-        const node = col.entries.find((e) => !e.isDir && PV.projects.samePath(e.path, nav.sel));
+        const node = col.entries.find((e) => !e.isDir && PV.paths.same(e.path, nav.sel));
         if (node) {
           // 恢复选中不等于用户点了文件：临时预览列关着就别强行展开
           await selectNode(node, ci, { scroll: false, transaction });
@@ -1132,7 +1132,7 @@
   /* ---- 项目切换 / 新开项目 ---- */
   async function switchProject(path) {
     if (!path) return;
-    if (state.root && PV.projects.samePath(path, state.root)) return;
+    if (state.root && PV.paths.same(path, state.root)) return;
     const res = await pv.openRoot(path);
     if (res && res.error) {
       // 后一次切换已经开始了：这次被取消是正常现象，不用打扰用户
@@ -1787,7 +1787,7 @@
     const dir = await pv.getSampleRoot();
     if (!dir) return;
     // 示例项目已经在列表里时，满了也允许切过去
-    const known = PV.projects.list().some((p) => PV.projects.samePath(p.path, dir));
+    const known = PV.projects.list().some((p) => PV.paths.same(p.path, dir));
     if (!known && PV.projects.isFull()) { PV.projects.warnFull(); return; }
     const res = await pv.openRoot(dir);
     // 主进程只接受它自己给过的目录；真被拒了要说一声，别让按钮看起来没反应

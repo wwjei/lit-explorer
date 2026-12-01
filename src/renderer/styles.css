@@ -379,7 +379,6 @@ body.pane-moving .pv-grip{cursor:grabbing}
 /* 磁盘上有变更：预览刷新 / 工作区重扫按钮变红，并扩散一次提示 */
 @keyframes change-pop{from{box-shadow:0 0 0 0 color-mix(in srgb,var(--danger) 40%,transparent)}
   to{box-shadow:0 0 0 6px transparent}}
-.pv-actions .iconbtn.reloadbtn.is-changed,
 .col-head .col-toggle.is-changed{
   background:color-mix(in srgb,var(--danger) 13%,transparent);
   color:var(--danger);

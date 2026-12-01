@@ -1,0 +1,437 @@
+{
+ "steps": [
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": [
+     {
+      "connected": true,
+      "id": "mount-1",
+      "name": "分页目录",
+      "providerId": "kdocs-skill",
+      "rootId": "folderPageX",
+      "rootKind": "directory",
+      "scopeId": "9000000001"
+     }
+    ]
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "providers",
+   "res": {
+    "value": [
+     {
+      "apiVersion": 1,
+      "defaultRootId": "",
+      "id": "fixture-drive",
+      "inputHint": "粘贴示例文件夹链接，或填写 folder token",
+      "kdocsAuth": false,
+      "name": "示例文件夹",
+      "rootKind": "directory",
+      "version": "1.0.0"
+     },
+     {
+      "apiVersion": 1,
+      "defaultRootId": "",
+      "id": "fixture-wiki",
+      "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
+      "kdocsAuth": false,
+      "name": "示例 Wiki 目录",
+      "rootKind": "directory",
+      "version": "1.0.0"
+     },
+     {
+      "apiVersion": 1,
+      "defaultRootId": "@my-documents",
+      "id": "kdocs-skill",
+      "inputHint": "留空浏览“我的文档”；可粘贴文件夹 ID、365 团队文档库文件夹链接或分享链接。",
+      "kdocsAuth": true,
+      "name": "金山云文档",
+      "rootKind": "directory",
+      "version": "2.7.1"
+     }
+    ]
+   }
+  },
+  {
+   "args": {
+    "cursor": "",
+    "mountId": "mount-1",
+    "nodeId": "folderPageX",
+    "refresh": false
+   },
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "res": {
+    "value": {
+     "directory": {
+      "id": "folderPageX",
+      "kind": "directory",
+      "modifiedAt": "1700000100",
+      "name": "分页目录",
+      "scopeId": "9000000001",
+      "type": "folder"
+     },
+     "entries": [
+      {
+       "id": "bulk0",
+       "kind": "document",
+       "modifiedAt": "1700000200",
+       "name": "批量文件 00",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk1",
+       "kind": "document",
+       "modifiedAt": "1700000201",
+       "name": "批量文件 01",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk2",
+       "kind": "document",
+       "modifiedAt": "1700000202",
+       "name": "批量文件 02",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk3",
+       "kind": "document",
+       "modifiedAt": "1700000203",
+       "name": "批量文件 03",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk4",
+       "kind": "document",
+       "modifiedAt": "1700000204",
+       "name": "批量文件 04",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk5",
+       "kind": "document",
+       "modifiedAt": "1700000205",
+       "name": "批量文件 05",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk6",
+       "kind": "document",
+       "modifiedAt": "1700000206",
+       "name": "批量文件 06",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk7",
+       "kind": "document",
+       "modifiedAt": "1700000207",
+       "name": "批量文件 07",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk8",
+       "kind": "document",
+       "modifiedAt": "1700000208",
+       "name": "批量文件 08",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk9",
+       "kind": "document",
+       "modifiedAt": "1700000209",
+       "name": "批量文件 09",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk10",
+       "kind": "document",
+       "modifiedAt": "1700000210",
+       "name": "批量文件 10",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk11",
+       "kind": "document",
+       "modifiedAt": "1700000211",
+       "name": "批量文件 11",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk12",
+       "kind": "document",
+       "modifiedAt": "1700000212",
+       "name": "批量文件 12",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk13",
+       "kind": "document",
+       "modifiedAt": "1700000213",
+       "name": "批量文件 13",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk14",
+       "kind": "document",
+       "modifiedAt": "1700000214",
+       "name": "批量文件 14",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk15",
+       "kind": "document",
+       "modifiedAt": "1700000215",
+       "name": "批量文件 15",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk16",
+       "kind": "document",
+       "modifiedAt": "1700000216",
+       "name": "批量文件 16",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk17",
+       "kind": "document",
+       "modifiedAt": "1700000217",
+       "name": "批量文件 17",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk18",
+       "kind": "document",
+       "modifiedAt": "1700000218",
+       "name": "批量文件 18",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk19",
+       "kind": "document",
+       "modifiedAt": "1700000219",
+       "name": "批量文件 19",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk20",
+       "kind": "document",
+       "modifiedAt": "1700000220",
+       "name": "批量文件 20",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk21",
+       "kind": "document",
+       "modifiedAt": "1700000221",
+       "name": "批量文件 21",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk22",
+       "kind": "document",
+       "modifiedAt": "1700000222",
+       "name": "批量文件 22",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk23",
+       "kind": "document",
+       "modifiedAt": "1700000223",
+       "name": "批量文件 23",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk24",
+       "kind": "document",
+       "modifiedAt": "1700000224",
+       "name": "批量文件 24",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk25",
+       "kind": "document",
+       "modifiedAt": "1700000225",
+       "name": "批量文件 25",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk26",
+       "kind": "document",
+       "modifiedAt": "1700000226",
+       "name": "批量文件 26",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk27",
+       "kind": "document",
+       "modifiedAt": "1700000227",
+       "name": "批量文件 27",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk28",
+       "kind": "document",
+       "modifiedAt": "1700000228",
+       "name": "批量文件 28",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk29",
+       "kind": "document",
+       "modifiedAt": "1700000229",
+       "name": "批量文件 29",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk30",
+       "kind": "document",
+       "modifiedAt": "1700000230",
+       "name": "批量文件 30",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk31",
+       "kind": "document",
+       "modifiedAt": "1700000231",
+       "name": "批量文件 31",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk32",
+       "kind": "document",
+       "modifiedAt": "1700000232",
+       "name": "批量文件 32",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk33",
+       "kind": "document",
+       "modifiedAt": "1700000233",
+       "name": "批量文件 33",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk34",
+       "kind": "document",
+       "modifiedAt": "1700000234",
+       "name": "批量文件 34",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk35",
+       "kind": "document",
+       "modifiedAt": "1700000235",
+       "name": "批量文件 35",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk36",
+       "kind": "document",
+       "modifiedAt": "1700000236",
+       "name": "批量文件 36",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk37",
+       "kind": "document",
+       "modifiedAt": "1700000237",
+       "name": "批量文件 37",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk38",
+       "kind": "document",
+       "modifiedAt": "1700000238",
+       "name": "批量文件 38",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "bulk39",
+       "kind": "document",
+       "modifiedAt": "1700000239",
+       "name": "批量文件 39",
+       "scopeId": "9000000001",
+       "type": "file"
+      }
+     ],
+     "nextCursor": "page-two"
+    }
+   }
+  },
+  {
+   "args": {
+    "cursor": "page-two",
+    "mountId": "mount-1",
+    "nodeId": "folderPageX",
+    "refresh": false
+   },
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "res": {
+    "value": {
+     "directory": {
+      "id": "folderPageX",
+      "kind": "directory",
+      "modifiedAt": "1700000100",
+      "name": "分页目录",
+      "scopeId": "9000000001",
+      "type": "folder"
+     },
+     "entries": [
+      {
+       "id": "tailDoc",
+       "kind": "document",
+       "modifiedAt": "1700000300",
+       "name": "末尾文档",
+       "scopeId": "9000000001",
+       "type": "file"
+      }
+     ],
+     "nextCursor": ""
+    }
+   }
+  }
+ ]
+}

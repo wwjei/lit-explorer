@@ -2,7 +2,7 @@
 
 Lit Explorer：Windows / macOS 原生项目文件浏览器。唯一产品宿主在 `mygo/`（Go + WebView2 / WKWebView），
 渲染层在 `src/renderer/`。MyGo 是技术框架名，只出现在技术说明与许可中，不作产品名称。
-Electron 仅用于开发期界面测试，Node 契约宿主在 `test/host/`，绝不进入发行产物。
+Electron 仅用于开发期界面测试，宿主由 `test/stub/` 的内存桩代替，没有 Node 宿主实现，绝不进入发行产物。
 
 先读 [CODEMAP.md](CODEMAP.md) 找业务入口。
 
@@ -13,6 +13,7 @@ Electron 仅用于开发期界面测试，Node 契约宿主在 `test/host/`，�
 | 依赖与许可 | [docs/agents/dependencies.md](docs/agents/dependencies.md) |
 | 测试与探针 | [docs/agents/verify.md](docs/agents/verify.md) |
 | 原生宿主 | [mygo/README.md](mygo/README.md)、`mygo/main.go` |
+| 桥接契约（`window.pv`） | `src/shared/bridge-contract.json`、`mygo/bridge.js`、`scripts/check-bridge.mjs` |
 | 路径授权与凭据 | [docs/agents/security.md](docs/agents/security.md) |
 | 安装身份、迁移与发布 | `src/shared/product.json`、`mygo/product_data.go`、`build/installer.nsi`、`scripts/verify-macos.mjs`、[docs/agents/release.md](docs/agents/release.md) |
 | 文档与注释 | [docs/agents/conventions.md](docs/agents/conventions.md) |
@@ -26,7 +27,7 @@ Electron 仅用于开发期界面测试，Node 契约宿主在 `test/host/`，�
 ## 红线
 
 1. 改 npm 依赖同步 package-lock.json；改 Go 依赖同步 go.sum。
-2. `src/renderer/vendor/`、`build/icons/`、`build/notices/`、`mygo/frontend/` 是生成物，勿手改或提交。
+2. `src/renderer/vendor/`、`build/icons/`、`mygo/frontend/` 是生成物，勿手改或提交。
 3. 发布仅由 CI 完成；只构建 Lit Explorer 安装包与便携包，不恢复其他产品宿主。
 4. 用户明确要求才打标签；发版前清空 PENDING 中的未完成条目，按发版说明测试。
 5. 新文档、组件或测试更新索引。`npm run check:docs` 必须通过。

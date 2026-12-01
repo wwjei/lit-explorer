@@ -9,9 +9,9 @@
   "scripts": {
     "build": "npm run icons && node scripts/build-renderer.mjs",
     "icons": "node scripts/build-icons.mjs",
-    "notices": "node mygo/stage-frontend.mjs",
     "audit": "node scripts/audit-report.mjs",
     "check:docs": "node scripts/check-docs.mjs",
+    "check:bridge": "node scripts/check-bridge.mjs",
     "test": "node test/unit.test.cjs && electron test/integration.test.cjs",
     "test:unit": "node test/unit.test.cjs",
     "test:integration": "electron test/integration.test.cjs",
@@ -27,10 +27,10 @@
   "dependencies": {},
   "devDependencies": {
     "docx-preview": "0.4.1",
-    "electron": "^44.9.3",
+    "electron": "^44.11.6",
     "esbuild": "^0.28.2",
     "jszip": "^3.10.2",
     "pptx-preview": "1.0.7",
-    "shiki": "4.5.0"
+    "shiki": "4.6.0"
   }
 }

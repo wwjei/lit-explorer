@@ -1,6 +1,6 @@
 package main
 
-// 文件系统访问层：把 test/host/fs-api.js 的授权模型与上限照搬过来。
+// 文件系统访问层：授权模型与上限。
 // 所有对外路径先解析真实路径（junction / 符号链接也越不过工作区边界），
 // 写能力仍然只有「覆盖工作区内已存在的 .svg」一个入口。
 
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,7 +26,7 @@ const (
 	maxDocBytes     = 25 * 1024 * 1024
 	maxSvgWrite     = 20 * 1024 * 1024
 	sniffBytes      = 8192
-	maxMdImages     = 60
+	maxMdImages     = 100
 	imgSrcMax       = 2048
 	imgMaxBytes     = 32 * 1024 * 1024
 	maxIconDataChar = 512 * 1024
@@ -119,6 +120,14 @@ func mimeFor(path string) string {
 	return "application/octet-stream"
 }
 
+// Windows 的 junction 在 Go 里表现为 ModeIrregular，同样要当作链接对待。
+var linkModes = func() fs.FileMode {
+	if runtime.GOOS == "windows" {
+		return os.ModeSymlink | os.ModeIrregular
+	}
+	return os.ModeSymlink
+}()
+
 func realPath(target string) (string, error) {
 	abs, err := filepath.Abs(target)
 	if err != nil {
@@ -129,6 +138,9 @@ func realPath(target string) (string, error) {
 	for {
 		real, err := filepath.EvalSymlinks(probe)
 		if err == nil {
+			if real, err = resolveMountPoints(real); err != nil {
+				return "", err
+			}
 			for i := len(tail) - 1; i >= 0; i-- {
 				real = filepath.Join(real, tail[i])
 			}
@@ -296,7 +308,7 @@ func listDir(dir string) (string, []entry, error) {
 		if !isDir {
 			e.Kind = kindFor(d.Name())
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		if d.Type()&linkModes != 0 {
 			e.Link = true
 			links = append(links, len(entries))
 		}
@@ -521,7 +533,7 @@ func writeSvgFile(path, content string, expectedSize int64, expectedMtime float6
 	if !hasBaseline {
 		return map[string]any{"error": "EBAD_BASELINE", "message": "缺少保存前的版本基线"}
 	}
-	if st.Size() != expectedSize || absFloat(mtimeMs(st)-expectedMtime) > 0.5 {
+	if st.Size() != expectedSize || math.Abs(mtimeMs(st)-expectedMtime) > 0.5 {
 		return map[string]any{"error": "CONFLICT", "size": st.Size(), "mtime": mtimeMs(st)}
 	}
 	// 随机独占创建，避免覆盖已有临时文件或沿其硬链接写到工作区外。
@@ -549,11 +561,4 @@ func writeSvgFile(path, content string, expectedSize int64, expectedMtime float6
 		return map[string]any{"error": "EWRITE", "message": err.Error()}
 	}
 	return map[string]any{"ok": true, "path": abs, "size": after.Size(), "mtime": mtimeMs(after)}
-}
-
-func absFloat(v float64) float64 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }

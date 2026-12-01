@@ -138,24 +138,4 @@ function freshDir(name) {
   return dir;
 }
 
-/** 目录链接：Windows 用 junction（不需要管理员），其他平台用 dir */
-function linkDir(target, linkPath) {
-  try {
-    fs.symlinkSync(target, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
-    return true;
-  } catch (err) {
-    if (err.code === 'EEXIST') return true;
-    return false;
-  }
-}
-
-/**
- * 官方金山工具端点以 SSE 返回：event:result 帧承载业务结果，event:finish 帧只表示结束。
- * 夹具里存的是业务 JSON，用这个助手还原成真实报文。
- */
-function sseFrame(data) {
-  return 'event:result\ndata:' + JSON.stringify(data) +
-    '\n\nevent:finish\ndata:{"code":0,"msg":"success","type":"finish"}\n\n';
-}
-
-module.exports = { ROOT, TMP, run, ok, eq, eqJson, done, freshDir, linkDir, sseFrame };
+module.exports = { ROOT, TMP, run, ok, eq, eqJson, done, freshDir };

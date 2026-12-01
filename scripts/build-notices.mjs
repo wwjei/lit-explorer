@@ -1,5 +1,5 @@
 /**
- * 生成第三方许可声明（build/notices/THIRD-PARTY-NOTICES.md），随安装包一起分发。
+ * 生成 npm 部分的第三方许可声明（mygo/frontend/notices/THIRD-PARTY-NOTICES.md），随安装包一起分发。
  *
  * 为什么需要：产物里的 shiki / docx-preview / pptx-preview / jszip 是打包并压缩过的，
  * 压缩之后连版权头都留不下来，而它们分别是 MIT / Apache-2.0 / ISC / MIT 或 GPL-3.0，
@@ -8,7 +8,7 @@
  * 包名单不写死：读 build-renderer.mjs 留下的 src/renderer/vendor/meta.json，
  * 从「这次真正打进去的文件」反查所属的 npm 包。换依赖、换打包入口都不用改这里。
  *
- * 用法：npm run build && node scripts/build-notices.mjs
+ * 由 scripts/build-mygo-notices.mjs 调用，再与 Go 依赖许可合并。
  */
 
 import { fileURLToPath } from 'node:url';
@@ -17,11 +17,7 @@ import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const metaPath = path.join(root, 'src/renderer/vendor/meta.json');
-// staging 将 npm 声明与 Go 依赖许可合并；单独执行时输出构建检查副本。
-const mygo = process.argv.includes('--mygo');
-const outFile = path.join(root, mygo
-  ? 'mygo/frontend/notices/THIRD-PARTY-NOTICES.md'
-  : 'build/notices/THIRD-PARTY-NOTICES.md');
+const outFile = path.join(root, 'mygo/frontend/notices/THIRD-PARTY-NOTICES.md');
 
 /** 依次尝试这些文件名找许可原文 */
 const LICENSE_FILES = [

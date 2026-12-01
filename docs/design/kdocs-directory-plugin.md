@@ -4,7 +4,7 @@
 
 `kdocs-skill` 在 Lit 宿主内原生实现浏览器认证、目录列表、对象详情和在线链接四项读取能力。它参考官方公开授权脚本和当前 Skill / CLI 协议，不分发或运行 CLI，不下载组件、不调用子进程、不扫描 PATH，不读取浏览器 Cookie 或其他应用的凭据文件。
 
-Electron 与 MyGo 各有一个独立插件模块，共用固定协议配置和目录清单。单篇文档仍可用普通网页快捷链接；插件只挂载文件夹 / 目录。
+插件模块在 Go 宿主（`mygo/kdocs_plugin.go`）中实现，协议配置与目录清单是 `src/shared/` 下的固定文件。单篇文档仍可用普通网页快捷链接；插件只挂载文件夹 / 目录。
 
 旧 `kdocs-personal` 适配的是开放平台 access_token 与应用 open_id；Skill 使用不同凭据与对象标识，因此旧挂载不自动转换或继续加载。
 
@@ -50,11 +50,8 @@ URL 里的数字 ID 不保证等于 API 的 file_id：团队链接必须先用 `
 | 入口 | 职责 |
 | --- | --- |
 | `src/shared/kdocs-skill.json` | 固定引导页、交换端点、工具端点和参考协议版本 |
-| `test/host/kdocs-plugin.js` | Node 原生授权、到期 / 取消、读取操作、快捷方式目标解析、账号身份绑定 |
-| `test/host/protected-credentials.js` | 宿主注入系统加密能力，写受保护的凭据文件 |
-| `mygo/kdocs_plugin.go` | Go 同形协议、授权与读取操作 |
-| `mygo/kdocs_protection_windows.go` | Windows 当前用户 DPAPI，无外部命令或新增库 |
-| `test/host/directory-plugins.js` / `mygo/directory_plugins.go` | 节点 / 分页授权、目录验证、快捷项、缓存和项目切换 |
+| `mygo/kdocs_plugin.go` | 原生授权、到期 / 取消、五个读取操作（含快捷方式目标解析）、账号身份绑定 || `mygo/kdocs_protection_windows.go` | Windows 当前用户 DPAPI，无外部命令或新增库 |
+| `mygo/directory_*.go` | 节点 / 分页授权、目录验证、快捷项、缓存和项目切换 |
 
 `kdocsAuthStart` 返回临时授权链接和状态，`kdocsAuthPoll` 轮询，`kdocsLogout` 删除本机授权；原始 token / 服务错误信息不经 IPC 返回。目录入口沿用 connect / list / details / open / pin。
 
@@ -64,7 +61,7 @@ URL 里的数字 ID 不保证等于 API 的 file_id：团队链接必须先用 `
 
 - 随机 UUID 仅用于本次授权，1 秒节流，5 分钟到期。重开、关闭表单、切项目会中断对应请求；原始授权结果不写日志。
 - token 留在宿主；安全保存仅包含 token 与有效期，位于应用自己的 `credentials/kdocs.bin`。它不进入普通 state.json、项目布局或源码。
-- Electron 使用 safeStorage；Linux 的 basic_text 不视为安全存储。MyGo Windows 使用 DPAPI，绑定当前 Windows 用户。没有另存可复制的本地解密密钥。
+- Windows 使用 DPAPI，绑定当前 Windows 用户；macOS 把随机 AES-GCM 密钥存入登录钥匙串，授权文件只存密文。没有另存可复制的本地解密密钥。
 - 系统保护不可用时仅保留当前运行会话，界面提示不能保持登录，不降级到明文。无法更新已有安全凭据时返回存储错误。
 - 切项目清空目录授权与在途请求，但保留本机账号凭据；下次连接仍验证目标目录。退出显式清除凭据。收到 Skill token 失效码 400006 / HTTP 401 后移除失效凭据并要求重新授权。
 - 当前未发现并验证可用的 refresh_token 协议，不伪造自动续期。token 未过期可复用；到期通过官方页面重新确认。
@@ -86,8 +83,7 @@ Skill 授权本身可能覆盖比某个文件夹更多的能力；Lit 限制读�
 
 ## 验证与实际资源
 
-共享 `test/fixtures/kdocs-skill.json`，Node S12/S13 覆盖原生授权、节流、取消、过期、企业拒绝、账号切换、受保护持久化、读取白名单与失效清理，并用 SSE 报文覆盖结果帧、只有结束帧和错误帧。S17 覆盖团队文件夹 URL、团队文档库根、分享链接、快捷方式目标解析与解析失败回退，以及非文件夹拒绝；S16 覆盖 48 小时缓存、分页失效与在途响应隔离。界面 R3 覆盖本地目录收藏在项目根右侧打开，D1 覆盖多列导航、子目录快捷项、快捷方式解析到实际文档的内嵌预览与 Wiki 右键入口，D2 覆盖第一页加载、滚动分页与云目录下刷新按钮不标红，D3 覆盖连接表单、浏览器跳转桩、切项目复用、退出与登录失效重连，D4 覆盖文件夹 / 快捷项 / 当前栏三种刷新入口。Go `TestKdocsNative*` 覆盖同一协议、SSE 帧解析及取消边界，`TestKdocsTeamFolderMount` / `TestKdocsMountRejectsDocuments` / `TestKdocsFolderCacheRefresh` 覆盖团队入口、快捷方式链接与缓存。
-
+Go 测试使用 `mygo/testdata/kdocs-skill.json`：`kdocs_plugin_test.go` 与 `kdocs_plugin_parity_test.go` 覆盖原生授权、节流、取消、过期、企业拒绝、账号切换、受保护持久化（`TestKdocsNoPlaintextFallback`）、读取白名单与失效清理；`kdocs_directory_test.go` 的 `TestKdocsRootParsing` / `TestKdocsTeamFolderMount` / `TestKdocsMountRejectsDocuments` / `TestKdocsFolderCacheRefresh` 覆盖团队文件夹 URL、团队文档库根、分享链接、快捷方式目标解析与解析失败回退、非文件夹拒绝，以及 48 小时缓存、分页失效与在途响应隔离。界面 R3 覆盖本地目录收藏在项目根右侧打开，D1 覆盖多列导航、子目录快捷项、快捷方式解析到实际文档的内嵌预览与 Wiki 右键入口，D2 覆盖第一页加载、滚动分页与云目录下刷新按钮不标红，D3 覆盖连接表单、浏览器跳转桩、切项目复用、退出与登录失效重连，D4 覆盖文件夹 / 快捷项 / 当前栏三种刷新入口；它们回放的 `test/fixtures/ipc/d3`–`d6` 由 `ipc_kdocs_fixtures_test.go` 用真实 `App` 生成。Windows 构建检查 DPAPI 绑定是否可编译。
 已用真实 WPS 个人账号核对：默认“我的文档”的读取操作返回真实数据；团队文件夹链接经 `get_file_info` 解析后能列出多层目录；团队文档库根能列 8 项并以盘名命名；分享链接能解析到文件夹；含快捷方式的团队文件夹里，条目返回 `type=shortcut` 与 `link_id` / `link_url`，`get_file_info`、`get_file_link` 对快捷方式只返回入口实体，而 `read_file(link_id)` 返回目标文档的 `file_id`，再查询该 `file_id` 得到实际文档链接与目标 `link_id`；真实条目已验证解析结果与目标文档链接一致，Wiki 使用目标 `link_id` 而不是快捷方式 `link_id`；`list_files` 带不带 drive_id 都能读；无效对象标识返回 400100；交换端点在授权码无效时返回普通 JSON 的 202。仍未验收：官方引导页的完整浏览器确认、交换成功后的字段、token 到期 / 撤销、重启恢复与退出，以及 Windows Electron / MyGo 界面的真实浏览器登录。
 
 需要真实账号回归时，把凭据文件路径与团队目录链接写入 `test/e2e/kdocs.local.json`（已被 `.gitignore` 忽略，仓库不保存真实团队目录）：

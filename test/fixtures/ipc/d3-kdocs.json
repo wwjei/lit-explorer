@@ -1,0 +1,357 @@
+{
+ "steps": [
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": []
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "providers",
+   "res": {
+    "value": [
+     {
+      "apiVersion": 1,
+      "defaultRootId": "",
+      "id": "fixture-drive",
+      "inputHint": "粘贴示例文件夹链接，或填写 folder token",
+      "kdocsAuth": false,
+      "name": "示例文件夹",
+      "rootKind": "directory",
+      "version": "1.0.0"
+     },
+     {
+      "apiVersion": 1,
+      "defaultRootId": "",
+      "id": "fixture-wiki",
+      "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
+      "kdocsAuth": false,
+      "name": "示例 Wiki 目录",
+      "rootKind": "directory",
+      "version": "1.0.0"
+     },
+     {
+      "apiVersion": 1,
+      "defaultRootId": "@my-documents",
+      "id": "kdocs-skill",
+      "inputHint": "留空浏览“我的文档”；可粘贴文件夹 ID、365 团队文档库文件夹链接或分享链接。",
+      "kdocsAuth": true,
+      "name": "金山云文档",
+      "rootKind": "directory",
+      "version": "2.7.1"
+     }
+    ]
+   }
+  },
+  {
+   "args": {},
+   "call": "App.DirectoryCall",
+   "method": "kdocsAuthStart",
+   "res": {
+    "value": {
+     "authId": "$attempt",
+     "expiresAt": 400000,
+     "interval": 0.001,
+     "persistent": true,
+     "phase": "authorization",
+     "url": "https://mcp-center.wps.cn/kdocs-auth/auth-guide?auth_code=AUTHCODE"
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "kdocsAuthPoll",
+   "res": {
+    "value": {
+     "authId": "$attempt",
+     "expiresAt": 400000,
+     "interval": 0.001,
+     "persistent": true,
+     "phase": "ready",
+     "url": ""
+    }
+   }
+  },
+  {
+   "args": {
+    "name": "我的金山文档",
+    "providerId": "kdocs-skill",
+    "rootId": ""
+   },
+   "call": "App.DirectoryCall",
+   "method": "connect",
+   "res": {
+    "value": {
+     "connected": true,
+     "id": "mount-1",
+     "name": "我的金山文档",
+     "providerId": "kdocs-skill",
+     "rootId": "@my-documents",
+     "rootKind": "directory",
+     "scopeId": ""
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": [
+     {
+      "connected": true,
+      "id": "mount-1",
+      "name": "我的金山文档",
+      "providerId": "kdocs-skill",
+      "rootId": "@my-documents",
+      "rootKind": "directory",
+      "scopeId": ""
+     }
+    ]
+   }
+  },
+  {
+   "args": {
+    "cursor": "",
+    "mountId": "mount-1",
+    "nodeId": "@my-documents",
+    "refresh": false
+   },
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "res": {
+    "value": {
+     "directory": {
+      "id": "@my-documents",
+      "kind": "directory",
+      "name": "我的金山文档",
+      "type": "folder"
+     },
+     "entries": [
+      {
+       "id": "folder_A",
+       "kind": "directory",
+       "modifiedAt": "1700000010",
+       "name": "参考资料",
+       "scopeId": "drive_A",
+       "type": "folder"
+      }
+     ],
+     "nextCursor": "next-page"
+    }
+   }
+  },
+  {
+   "args": {
+    "cursor": "",
+    "mountId": "mount-1",
+    "nodeId": "folder_A",
+    "refresh": false
+   },
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "res": {
+    "value": {
+     "directory": {
+      "id": "folder_A",
+      "kind": "directory",
+      "modifiedAt": "1700000010",
+      "name": "参考资料",
+      "scopeId": "drive_A",
+      "type": "folder"
+     },
+     "entries": [
+      {
+       "id": "file_A",
+       "kind": "document",
+       "modifiedAt": "1700000030",
+       "name": "接口说明",
+       "scopeId": "drive_A",
+       "type": "file"
+      }
+     ],
+     "nextCursor": ""
+    }
+   }
+  },
+  {
+   "args": {
+    "mountId": "mount-1",
+    "nodeId": "file_A"
+   },
+   "call": "App.DirectoryCall",
+   "method": "open",
+   "res": {
+    "value": {
+     "name": "接口说明（最新）",
+     "url": "https://www.kdocs.cn/l/fixtureDoc"
+    }
+   }
+  },
+  {
+   "marker": "project-reopened"
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": [
+     {
+      "connected": false,
+      "id": "mount-1",
+      "name": "我的金山文档",
+      "providerId": "kdocs-skill",
+      "rootId": "@my-documents",
+      "rootKind": "directory",
+      "scopeId": ""
+     }
+    ]
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "providers",
+   "res": {
+    "value": [
+     {
+      "apiVersion": 1,
+      "defaultRootId": "",
+      "id": "fixture-drive",
+      "inputHint": "粘贴示例文件夹链接，或填写 folder token",
+      "kdocsAuth": false,
+      "name": "示例文件夹",
+      "rootKind": "directory",
+      "version": "1.0.0"
+     },
+     {
+      "apiVersion": 1,
+      "defaultRootId": "",
+      "id": "fixture-wiki",
+      "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
+      "kdocsAuth": false,
+      "name": "示例 Wiki 目录",
+      "rootKind": "directory",
+      "version": "1.0.0"
+     },
+     {
+      "apiVersion": 1,
+      "defaultRootId": "@my-documents",
+      "id": "kdocs-skill",
+      "inputHint": "留空浏览“我的文档”；可粘贴文件夹 ID、365 团队文档库文件夹链接或分享链接。",
+      "kdocsAuth": true,
+      "name": "金山云文档",
+      "rootKind": "directory",
+      "version": "2.7.1"
+     }
+    ]
+   }
+  },
+  {
+   "args": {
+    "id": "mount-1",
+    "name": "我的金山文档",
+    "providerId": "kdocs-skill",
+    "rootId": "@my-documents"
+   },
+   "call": "App.DirectoryCall",
+   "method": "connect",
+   "res": {
+    "value": {
+     "connected": true,
+     "id": "mount-1",
+     "name": "我的金山文档",
+     "providerId": "kdocs-skill",
+     "rootId": "@my-documents",
+     "rootKind": "directory",
+     "scopeId": ""
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": [
+     {
+      "connected": true,
+      "id": "mount-1",
+      "name": "我的金山文档",
+      "providerId": "kdocs-skill",
+      "rootId": "@my-documents",
+      "rootKind": "directory",
+      "scopeId": ""
+     }
+    ]
+   }
+  },
+  {
+   "args": {
+    "cursor": "",
+    "mountId": "mount-1",
+    "nodeId": "@my-documents",
+    "refresh": false
+   },
+   "call": "App.DirectoryCall",
+   "method": "list",
+   "res": {
+    "value": {
+     "directory": {
+      "id": "@my-documents",
+      "kind": "directory",
+      "name": "我的金山文档",
+      "type": "folder"
+     },
+     "entries": [
+      {
+       "id": "folder_A",
+       "kind": "directory",
+       "modifiedAt": "1700000010",
+       "name": "参考资料",
+       "scopeId": "drive_A",
+       "type": "folder"
+      }
+     ],
+     "nextCursor": "next-page"
+    }
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "kdocsLogout",
+   "res": {
+    "value": true
+   }
+  },
+  {
+   "call": "App.DirectoryCall",
+   "method": "mounts",
+   "res": {
+    "value": [
+     {
+      "connected": false,
+      "id": "mount-1",
+      "name": "我的金山文档",
+      "providerId": "kdocs-skill",
+      "rootId": "@my-documents",
+      "rootKind": "directory",
+      "scopeId": ""
+     }
+    ]
+   }
+  },
+  {
+   "args": {
+    "id": "mount-1",
+    "name": "我的金山文档",
+    "providerId": "kdocs-skill",
+    "rootId": "@my-documents"
+   },
+   "call": "App.DirectoryCall",
+   "method": "connect",
+   "res": {
+    "error": "AUTH_REQUIRED"
+   }
+  }
+ ]
+}

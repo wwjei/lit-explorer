@@ -14,7 +14,7 @@ import (
 
 func kdocsFixture(t *testing.T) map[string]json.RawMessage {
 	t.Helper()
-	raw, err := os.ReadFile("../test/fixtures/kdocs-skill.json")
+	raw, err := os.ReadFile("testdata/kdocs-skill.json")
 	if err != nil {
 		t.Fatal(err)
 	}

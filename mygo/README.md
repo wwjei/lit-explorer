@@ -1,7 +1,7 @@
 # Lit Explorer 原生宿主
 
 技术实现使用 [MyGo](https://github.com/egoist/mygo)（Go + WebView2 / WKWebView）；产品名只用 Lit Explorer。
-本目录是唯一产品主进程。`test/host/` 的 Node 代码仅供跨平台渲染契约测试。
+本目录是唯一的宿主实现。Electron 界面测试用 `test/stub/` 的内存桩，宿主规则只在这里的 Go 测试里验证。
 
 ```bash
 npm run build
@@ -14,9 +14,9 @@ cd mygo && go test ./... && go build .
 `build/installer.nsi` 管理产品安装，`product_data.go` 处理旧设置升级。
 编入的 `frontend/` 为生成物，不提交、不手改。
 
-- `main.go`：窗口、菜单、RPC、单实例与网页子窗口。
+- `main.go`：入口、窗口与单实例；`workspace.go` 工作区、`files.go` 文件系统与预览服务、`webviews.go` 网页子窗口、`system.go` 系统集成、`window_menu.go` 窗口状态与菜单。
 - `fsapi.go` / `statefile.go`：权限、读写及持久化白名单。
-- `directory_plugins.go` / `kdocs_plugin.go`：云目录、团队入口解析、缓存与授权。
+- `directory_*.go`（`plugins` 服务与缓存、`types`、`connect` 团队入口解析、`nodes`、`bridge` 的 `DirectoryCall`）/ `kdocs_plugin.go`：云目录、缓存与授权。
 - `product_data.go`：旧项目及兼容凭据迁移，不覆盖新数据。
 - `bridge.js`：渲染器的唯一 pv 契约。
 

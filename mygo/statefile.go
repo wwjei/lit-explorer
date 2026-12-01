@@ -1,21 +1,25 @@
 package main
 
-// 设置持久化：对应 test/host/store.js + state-sanitize.js。
+// 设置持久化。
 // 渲染进程只能改界面偏好；window / lastRoot / recentRoots 由 Go 侧自己维护。
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 const (
 	maxProjects  = 5
-	maxFavItems  = 20
+	maxFavItems  = 500
 	maxFavKeys   = 200
 	maxPathChars = 4096
+	maxURLChars  = 2048
 	maxNavLevels = 16
 	maxPins      = 3
 	maxPanesCol  = 2
@@ -166,6 +170,12 @@ func sanitizeProjects(value any, pathAllowed func(string) bool) []any {
 	return out
 }
 
+// 图标只认内置 glyph id、1–2 个字符的文字，或位图 data URL（不含 SVG，避免带脚本的矢量图）。
+var (
+	glyphIDPattern  = regexp.MustCompile(`^[A-Za-z0-9-]{1,40}$`)
+	iconDataPattern = regexp.MustCompile(`^data:image/(?:png|jpeg|webp|gif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/=]+$`)
+)
+
 func sanitizeIcon(value any) any {
 	icon, ok := value.(map[string]any)
 	if !ok {
@@ -174,16 +184,17 @@ func sanitizeIcon(value any) any {
 	switch icon["type"] {
 	case "glyph":
 		id, _ := icon["id"].(string)
-		if id != "" && len(id) <= 40 {
+		if glyphIDPattern.MatchString(id) {
 			return map[string]any{"type": "glyph", "id": id}
 		}
 	case "image":
 		data, _ := icon["data"].(string)
-		if len(data) > 0 && len(data) <= maxIconDataChar && strings.HasPrefix(data, "data:image/") {
+		if len(data) <= maxIconDataChar && iconDataPattern.MatchString(data) {
 			return map[string]any{"type": "image", "data": data}
 		}
 	case "text":
 		raw, _ := icon["text"].(string)
+		raw = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(truncate(raw, 32))
 		runes := []rune(strings.TrimSpace(raw))
 		if len(runes) > 2 {
 			runes = runes[:2]
@@ -256,17 +267,30 @@ func sanitizeLayout(value any) any {
 				continue
 			}
 			pins = append(pins, map[string]any{
-				"w":     clampNum(col["w"], 0, 10000),
-				"split": clampNumF(col["split"], 0.2, 0.8),
+				"w":     pinnedWidth(col["w"]),
+				"split": clampNum(col["split"], 0.2, 0.8, 0.5),
 				"panes": panes,
 			})
 		}
 	}
-	mainFloor := int(clampNum(layout["mainFloor"], 0, 10000))
+	mainFloor := int(clampNum(layout["mainFloor"], 0, 10000, 0))
 	if len(pins) == 0 && mainFloor == 0 {
 		return nil
 	}
 	return map[string]any{"mainFloor": mainFloor, "pins": pins}
+}
+
+var pinnedKinds = map[string]bool{
+	"html": true, "md": true, "docx": true, "pptx": true, "pdf": true, "js": true,
+	"json": true, "css": true, "svg": true, "image": true, "txt": true,
+}
+
+// 宽度 0 表示未保存；保存过的列不窄于 240。
+func pinnedWidth(v any) float64 {
+	if n, ok := number(v); ok {
+		return clamp(round(n), 240, 10000)
+	}
+	return 0
 }
 
 func sanitizePinnedPane(value any) any {
@@ -278,22 +302,23 @@ func sanitizePinnedPane(value any) any {
 	if raw["mode"] == "source" {
 		mode = "source"
 	}
-	zoom := clampNumF(raw["zoom"], 0, 8)
+	zoom := clampNum(raw["zoom"], 0, 8, 4)
 	continuous := raw["continuous"] == true
 	if raw["kind"] == "web" || raw["url"] != nil {
 		rawURL, _ := raw["url"].(string)
 		if rawURL == "" {
 			rawURL, _ = raw["path"].(string)
 		}
-		if !validWebURL(rawURL) {
+		pageURL := normalizeWebURL(rawURL)
+		if pageURL == "" {
 			return nil
 		}
 		name, _ := raw["name"].(string)
 		if name == "" {
-			name = rawURL
+			name = webHost(pageURL)
 		}
 		return map[string]any{
-			"path": rawURL, "name": truncate(name, 120), "kind": "web", "url": rawURL,
+			"path": pageURL, "name": truncate(name, 120), "kind": "web", "url": pageURL,
 			"mode": mode, "zoom": zoom, "continuous": continuous,
 		}
 	}
@@ -306,7 +331,7 @@ func sanitizePinnedPane(value any) any {
 	if name == "" {
 		name = baseName(path)
 	}
-	if kind == "" {
+	if !pinnedKinds[kind] {
 		kind = "txt"
 	}
 	return map[string]any{
@@ -344,18 +369,23 @@ func sanitizeFavorites(value any) map[string]any {
 				continue
 			}
 			kind, _ := item["kind"].(string)
+			kind = truncate(kind, 24)
+			if kind == "" {
+				kind = "txt"
+			}
 			if kind == "web" {
-				url, _ := item["url"].(string)
-				if !validWebURL(url) || seenWeb[url] {
+				rawURL, _ := item["url"].(string)
+				pageURL := normalizeWebURL(rawURL)
+				if pageURL == "" || seenWeb[pageURL] {
 					continue
 				}
-				seenWeb[url] = true
+				seenWeb[pageURL] = true
 				name, _ := item["name"].(string)
 				if name == "" {
-					name = url
+					name = webHost(pageURL)
 				}
 				kept = append(kept, map[string]any{
-					"url": url, "name": truncate(name, 120), "isDir": false, "kind": "web",
+					"url": pageURL, "name": truncate(name, 120), "isDir": false, "kind": "web",
 				})
 				continue
 			}
@@ -377,29 +407,88 @@ func sanitizeFavorites(value any) map[string]any {
 	return out
 }
 
-func validWebURL(raw string) bool {
+func validWebURL(raw string) bool { return normalizeWebURL(raw) != "" }
+
+// normalizeWebURL 返回规范化后的 http(s) 地址，不可用时返回空串。
+// 与渲染进程的 new URL().toString() 保持幂等：已规范化的地址原样返回。
+// 控制字符与反斜杠先拒绝：浏览器会忽略前者、把后者当成斜杠，解析结果会和这里不一致。
+func normalizeWebURL(raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" || len(s) > 4096 {
-		return false
+	if s == "" || utf8.RuneCountInString(s) > maxURLChars {
+		return ""
 	}
-	lower := strings.ToLower(s)
-	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
-		return false
-	}
-	// 不完整校验，只挡住控制字符与带账号密码的地址；渲染进程用的是浏览器 URL 解析
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			return false
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return ""
 		}
 	}
-	rest := s[strings.Index(s, "://")+3:]
-	if at := strings.Index(rest, "@"); at >= 0 {
-		slash := strings.IndexAny(rest, "/?#")
-		if slash < 0 || at < slash {
-			return false
-		}
+	// 浏览器把路径与片段里不成转义的 % 当字面量保留，net/url 会拒绝；解析前先换成占位符，输出时还原。
+	if strings.Contains(s, lonePercentMark) {
+		return ""
 	}
-	return true
+	s = markLonePercents(s)
+	u, err := url.Parse(s)
+	if err != nil || u.Opaque != "" || u.User != nil {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || strings.Contains(host, lonePercentMark) || strings.Contains(u.Port(), lonePercentMark) {
+		return ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	path := u.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	out := scheme + "://" + host + path
+	if u.RawQuery != "" || u.ForceQuery {
+		out += "?" + u.RawQuery
+	}
+	if u.Fragment != "" {
+		out += "#" + u.EscapedFragment()
+	}
+	out = strings.ReplaceAll(out, lonePercentMark, "%")
+	if utf8.RuneCountInString(out) > maxURLChars {
+		return ""
+	}
+	return out
+}
+
+const lonePercentMark = "~lonepct~"
+
+func markLonePercents(s string) string {
+	isHex := func(c byte) bool { return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' }
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && !(i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2])) {
+			b.WriteString(lonePercentMark)
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// webHost 是名称留空时的默认名：去掉 www. 的主机名。
+func webHost(pageURL string) string {
+	u, err := url.Parse(markLonePercents(pageURL))
+	if err != nil || strings.Contains(u.Host, lonePercentMark) {
+		return ""
+	}
+	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 }
 
 func number(v any) (float64, bool) {
@@ -414,18 +503,11 @@ func number(v any) (float64, bool) {
 	return 0, false
 }
 
-func clampNum(v any, min, max float64) float64 {
+func clampNum(v any, min, max, fallback float64) float64 {
 	if n, ok := number(v); ok {
 		return clamp(n, min, max)
 	}
-	return 0
-}
-
-func clampNumF(v any, min, max float64) float64 {
-	if n, ok := number(v); ok {
-		return clamp(n, min, max)
-	}
-	return (min + max) / 2
+	return fallback
 }
 
 func clamp(v, min, max float64) float64 {

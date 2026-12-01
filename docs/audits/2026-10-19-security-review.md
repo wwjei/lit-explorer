@@ -81,7 +81,7 @@
 
 ### S3：junction / 符号链接绕过工作区边界
 
-位置：[test/host/fs-api.js:131](../../test/host/fs-api.js#L131)。
+位置：`test/host/fs-api.js:131`（Node 测试宿主已删除，现行实现见 `mygo/fsapi.go`）。
 
 `assertAllowed()` 只做 `path.resolve()` 和字符串前缀检查；文件系统随后会跟随链接，实际访问的目标可能位于根目录外。目录枚举还会把链接目录识别为可进入的目录。
 

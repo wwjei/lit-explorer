@@ -1,0 +1,139 @@
+{
+  "_doc": "window.pv 的唯一契约：mygo/bridge.js、Go App 导出方法、test/stub/preload.js 都必须与它一致。npm run check:bridge 与 mygo/bridge_contract_test.go 负责核对。",
+  "values": [
+    "platform",
+    "capabilities"
+  ],
+  "methods": {
+    "pickFolder": {
+      "go": "PickFolder",
+      "args": 0
+    },
+    "openRoot": {
+      "go": "OpenRoot",
+      "args": 1
+    },
+    "getSampleRoot": {
+      "go": "GetSampleRoot",
+      "args": 0
+    },
+    "pickProjectIcon": {
+      "go": "PickProjectIcon",
+      "args": 0
+    },
+    "list": {
+      "go": "List",
+      "args": 2
+    },
+    "directoryCall": {
+      "go": "DirectoryCall",
+      "args": 2
+    },
+    "referenceDirs": {
+      "go": "ReferenceDirs",
+      "args": 0
+    },
+    "addReferenceDir": {
+      "go": "AddReferenceDir",
+      "args": 0
+    },
+    "removeReferenceDir": {
+      "go": "RemoveReferenceDir",
+      "args": 1
+    },
+    "read": {
+      "go": "Read",
+      "args": 1
+    },
+    "readBytes": {
+      "go": "ReadBytes",
+      "args": 1
+    },
+    "stat": {
+      "go": "Stat",
+      "args": 1
+    },
+    "previewUrl": {
+      "go": "PreviewURL",
+      "args": 1
+    },
+    "resolveImages": {
+      "go": "ResolveImages",
+      "args": 2
+    },
+    "writeSvg": {
+      "go": "WriteSvg",
+      "args": 3
+    },
+    "openPath": {
+      "go": "OpenPath",
+      "args": 1
+    },
+    "reveal": {
+      "go": "Reveal",
+      "args": 1
+    },
+    "copyText": {
+      "go": "CopyText",
+      "args": 1
+    },
+    "openContextMenu": {
+      "go": "OpenContextMenu",
+      "args": 1
+    },
+    "openAppMenu": {
+      "go": "OpenAppMenu",
+      "args": 0
+    },
+    "webSync": {
+      "go": "WebSync",
+      "args": 1
+    },
+    "webReload": {
+      "go": "WebReload",
+      "args": 1
+    },
+    "openExternalUrl": {
+      "go": "OpenExternalURL",
+      "args": 1
+    },
+    "minimize": {
+      "go": "Minimize",
+      "args": 0
+    },
+    "toggleMaximize": {
+      "go": "ToggleMaximize",
+      "args": 0
+    },
+    "closeWindow": {
+      "go": "CloseWindow",
+      "args": 0
+    },
+    "isMaximized": {
+      "go": "IsMaximized",
+      "args": 0
+    },
+    "getState": {
+      "go": "GetState",
+      "args": 0
+    },
+    "setState": {
+      "go": "SetState",
+      "args": 1
+    }
+  },
+  "events": {
+    "onMaximized": "pv:maximized",
+    "onMeta": "pv:meta",
+    "onOpenRoot": "pv:open-root",
+    "onNoWorkspace": "pv:no-workspace",
+    "onTheme": "pv:theme",
+    "onTogglePreview": "pv:toggle-preview",
+    "onRescan": "pv:rescan",
+    "onFocusSearch": "pv:focus-search",
+    "onToggleFavorite": "pv:toggle-favorite",
+    "onEditWeb": "pv:edit-web",
+    "onWebState": "pv:web-state",
+    "onPreviewPrefs": "pv:preview-prefs"
+  }
+}

@@ -32,7 +32,7 @@
   'use strict';
 
   const { icon, nodeIcon } = PV.icons;
-  const { escapeHtml: esc } = PV.highlight;
+  const { escapeHtml: esc, fmtSize } = PV.highlight;
   const mdToHtml = PV.markdown.toHtml;
 
   const hooks = {
@@ -69,15 +69,6 @@
   }
 
   /* ============================ 格式化 ============================ */
-  const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
-
-  function fmtSize(bytes) {
-    let n = Number(bytes) || 0;
-    let i = 0;
-    while (n >= 1024 && i < UNITS.length - 1) { n /= 1024; i++; }
-    return (i === 0 ? n.toFixed(0) : n.toFixed(1)) + ' ' + UNITS[i];
-  }
-
   function fmtTime(ms) {
     if (!ms) return '';
     const d = new Date(ms);

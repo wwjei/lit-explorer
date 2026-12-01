@@ -103,7 +103,7 @@ node mygo/stage-frontend.mjs
 cd mygo && go test ./...
 ```
 
-Electron 仅用作跨平台界面测试工具，测试宿主在 `test/host/`；没有 Electron 产品入口或安装包。
+Electron 仅用作跨平台界面测试工具，宿主由 `test/stub/` 的内存桩代替；没有 Node 宿主实现，也没有 Electron 产品入口或安装包。
 原生窗口、文件授权、系统保护与网页视图的产品实现只维护 Go 代码。
 结构入口见 [CODEMAP.md](CODEMAP.md)，开发约束见 [AGENTS.md](AGENTS.md)。
 
