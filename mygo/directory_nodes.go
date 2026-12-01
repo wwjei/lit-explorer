@@ -98,10 +98,10 @@ func (s *directoryPluginService) open(mountID, nodeID string) (any, error) {
 			name = node.Name
 		}
 		result := map[string]any{"name": name, "url": target}
-		// 快捷方式的 Wiki 用实际文档的 link_id；解析失败时才用快捷方式自身的。
+		// 快捷方式的 Wiki 用实际文档的 link_id；只有目标没解析成功时才用快捷方式自身的。
 		if node.Type == "shortcut" {
 			linkID := directoryText(directoryGet(body, "data.link_id"), 256)
-			if linkID == "" {
+			if linkID == "" && directoryGet(body, "data.resolved_target") != true {
 				linkID = node.LinkID
 			}
 			if linkID != "" {
@@ -138,7 +138,7 @@ func (s *directoryPluginService) pin(mountID, nodeID string) (any, error) {
 	}
 	input := map[string]any{"providerId": source.provider.ID, "rootId": node.ID, "scopeId": node.ScopeID, "name": node.Name, "token": source.token}
 	for _, m := range s.savedLocked() {
-		if m.ProviderID == source.provider.ID && m.RootID == node.ID {
+		if m.ProviderID == source.provider.ID && m.RootID == node.ID && m.ScopeID == node.ScopeID {
 			input["id"] = m.ID
 		}
 	}

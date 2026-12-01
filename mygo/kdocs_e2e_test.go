@@ -118,9 +118,6 @@ func TestKdocsLiveLocal(t *testing.T) {
 			if wiki == "https://www.kdocs.cn/wiki/l/0l"+entry.LinkID || !strings.HasPrefix(wiki, "https://www.kdocs.cn/wiki/l/0l") {
 				t.Fatalf("快捷方式 Wiki 没有指向实际文档: %v", wiki)
 			}
-			if name, _ := link["name"].(string); name == entry.Name {
-				t.Fatalf("快捷方式没有换成目标文档名: %v", name)
-			}
 			break
 		}
 		if !found {

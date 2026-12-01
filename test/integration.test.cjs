@@ -501,6 +501,31 @@ async function main() {
     stub.install(ipcMain, ['list', 'read']);
   });
 
+  await run('R4', '旧导航快照迁移后继续恢复更深层目录与选中文件', async () => {
+    const runPage = await renderer(), ws = freshDir('legacy-nav-ws');
+    const second = path.join(ws, '二级'), third = path.join(second, '三级');
+    fs.mkdirSync(third, { recursive: true });
+    fs.writeFileSync(path.join(third, '三级.md'), '# THIRD');
+    stub.handle(ipcMain, 'list', (_e, dir) => ({
+      entries: fs.readdirSync(dir, { withFileTypes: true }).map((d) => ({
+        name: d.name, path: path.join(dir, d.name), isDir: d.isDirectory(),
+        kind: d.isDirectory() ? 'folder' : 'md'
+      }))
+    }));
+    stub.handle(ipcMain, 'read', (_e, p) => { const text = fs.readFileSync(p, 'utf8'); return { text, size: text.length }; });
+    // 旧版本把收藏目录当作根保存：path[0] 是「二级」，不是项目根。
+    await runPage(`PV.projects.load([{path:${JSON.stringify(ws)},name:'W',nav:{path:[${JSON.stringify(second)},${JSON.stringify(third)}],sel:${JSON.stringify(path.join(third, '三级.md'))}}}]); true`);
+    openWorkspace(ws);
+    const result = await runPage(`(async()=>{
+      await waitFor(()=>document.querySelectorAll('#cols .col').length===3 && PV.pane.allPanes()[0]?.node?.name==='三级.md');
+      const heads=[...document.querySelectorAll('#cols .col .col-head b')].map(e=>e.textContent);
+      return {heads,count:document.querySelectorAll('#cols .col').length,sel:PV.pane.allPanes()[0].node.name};
+    })()`);
+    eqJson('快照迁移后依次恢复项目根、收藏目录与更深一级', result.heads, [path.basename(ws), '二级', '三级']);
+    eq('恢复后仍选中保存的文件', result.sel, '三级.md');
+    stub.install(ipcMain, ['list', 'read']);
+  });
+
   await run('D1', '云目录多列导航：团队文件夹、子目录与文档', async () => {
     const f = await prepare(), runPage = await renderer();
     const replay = stub.replay(ipcMain, ipcFixture('d5-kdocs-columns.json'));
@@ -543,8 +568,10 @@ async function main() {
       [...document.querySelectorAll('.cloud-fav')].find(e=>e.textContent.includes('子目录')).querySelector('.cloud-remove').click();
       await waitFor(()=>document.querySelectorAll('.cloud-fav').length===1);
       document.querySelector('[data-crumb="-1"]').click();
-      await waitFor(()=>[...document.querySelectorAll('.row:not(.fav-row)')].some(e=>e.textContent.includes('local.md')));
-      const local=[...document.querySelectorAll('.row:not(.fav-row)')].some(e=>e.textContent.includes('local.md'));
+      const onlyRoot=()=>document.querySelectorAll('#cols .col').length===1
+        && [...document.querySelectorAll('#cols .col[data-col="0"] .col-list .row')].some(e=>e.textContent.includes('local.md'));
+      await waitFor(onlyRoot);
+      const local=onlyRoot();
       return {badge,title,two,three,web,collapsed,pinned,local,labels,menuClosed,shortcutWeb,rootStays};
     })()`);
     ok('云目录作为项目根右侧第一栏并带云标记', result.badge && result.title.startsWith('云文档 ·'), result);

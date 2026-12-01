@@ -74,9 +74,9 @@ func parseKdocsRoot(p directoryProvider, raw string) (kdocsRootRef, error) {
 			segments = append(segments, decoded)
 		}
 		// https://365.kdocs.cn/ent/<company>/<drive>/<folder>
-		if len(segments) >= 3 && segments[0] == "ent" {
+		if segments[0] == "ent" && (len(segments) == 3 || len(segments) == 4) {
 			drive, folder := segments[2], "0"
-			if len(segments) >= 4 {
+			if len(segments) == 4 {
 				folder = segments[3]
 			}
 			if !directoryRemoteID(drive) || !directoryRemoteID(folder) {
@@ -85,7 +85,7 @@ func parseKdocsRoot(p directoryProvider, raw string) (kdocsRootRef, error) {
 			return kdocsRootRef{FileID: folder, ScopeID: drive}, nil
 		}
 		// https://www.kdocs.cn/l/<link_id>：分享链接，交给 get_file_info 解析实体。
-		if len(segments) >= 2 && segments[0] == "l" {
+		if len(segments) == 2 && segments[0] == "l" {
 			if !directoryRemoteID(segments[1]) {
 				return kdocsRootRef{}, fmt.Errorf("BAD_REQUEST")
 			}
@@ -218,6 +218,11 @@ func (s *directoryPluginService) connectWithSeq(input map[string]any, expectedSe
 			}
 			if resolved.ScopeID == "" {
 				resolved.ScopeID = m.ScopeID
+			}
+			// 链接别名只在首次连接时换成真实实体；重连已保存的挂载必须仍是同一个文件夹和盘。
+			if mountID != "" && (resolved.ID != root.ID || (m.ScopeID != "" && resolved.ScopeID != "" && resolved.ScopeID != m.ScopeID)) {
+				cancel()
+				return nil, fmt.Errorf("BAD_RESPONSE")
 			}
 			// 链接里的数字 ID 与接口真实 ID 可能不同，采用解析后的实体。
 			delete(session.nodes, root.ID)

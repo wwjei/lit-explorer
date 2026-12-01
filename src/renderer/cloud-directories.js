@@ -89,11 +89,13 @@
       + '<button class="iconbtn cloud-remove" data-cloud-remove="' + esc(m.id) + '" title="移除此云目录" aria-label="移除此云目录">'
       + PV.icons.icon('close', '', 12) + '</button></div>').join('');
   }
-  function isPinned(node) {
-    if (!node || !node.cloud) return false;
-    return mounts.some((m) => m.rootId === node.cloud.nodeId
-      || (m.id === node.cloud.mountId && m.rootId === node.cloud.nodeId));
+  // 团队文档库根的 ID 都是 "0"，必须连同盘 ID 一起比较，否则会把另一个库的快捷项当成同一个。
+  function pinnedMount(node) {
+    if (!node || !node.cloud) return null;
+    return mounts.find((m) => m.rootId === node.cloud.nodeId
+      && (m.scopeId || '') === (node.cloud.scopeId || '')) || null;
   }
+  function isPinned(node) { return !!pinnedMount(node); }
 
   /* ---- 连接表单：只有一个来源，不再堆授权方式 ---- */
   function connectForm(mount) {
@@ -223,7 +225,7 @@
   }
   async function togglePin(node) {
     if (!node || !node.cloud) return false;
-    const existing = mounts.find((m) => m.rootId === node.cloud.nodeId);
+    const existing = pinnedMount(node);
     if (existing) {
       await call('remove', { mountId: existing.id });
       await reloadMounts();

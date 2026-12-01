@@ -995,6 +995,14 @@
         cloudLinks.set(key, link);
       }
       if (!navigationCurrent(transaction) || !state.sel || state.sel.node !== node) return;
+      // 不具备网页子视图能力的平台交给系统浏览器，与网页快速访问一致。
+      if (pv.capabilities && pv.capabilities.webPane === false) {
+        pv.openExternalUrl(link.url);
+        toast('当前版本不支持内嵌网页，已用系统浏览器打开');
+        state.sel = null;
+        render();
+        return;
+      }
       const web = {
         name: link.name || node.name, kind: WEB_KIND, url: link.url, path: node.path, isDir: false,
         cloudMountId: node.cloudMountId, cloudNodeId: node.cloudNodeId, cloud: node.cloud
@@ -1061,7 +1069,8 @@
   async function restoreNav(nav, transaction) {
     if (!navigationCurrent(transaction)) return;
     const levels = Array.isArray(nav && nav.path) ? nav.path : [];
-    let start = 1;
+    // 旧快照迁移后多出一个项目根条目，levels[i] 对应 state.path[i + 1]。
+    let offset = 0;
     // 旧快照把收藏目录当成了根；迁移成「项目根 + 右侧收藏目录」，左栏保持本地根。
     if (levels[0] && !PV.paths.same(levels[0], state.root) && rootForPath(levels[0])) {
       state.path = [
@@ -1074,16 +1083,16 @@
       if (!navigationCurrent(transaction)) return;
       const loaded = state.cols[1];
       if (!loaded || loaded.state !== 'ready') return;
-      start = 2;
+      offset = 1;
     }
-    for (let i = start; i < levels.length; i++) {
+    for (let i = 1; i < levels.length; i++) {
       if (!navigationCurrent(transaction)) return;
-      const col = state.cols[i - 1];
+      const col = state.cols[i - 1 + offset];
       let node = col && col.state === 'ready' && col.entries
         ? col.entries.find((e) => e.isDir && PV.paths.same(e.path, levels[i]))
         : null;
       // 收藏的是深层目录或参考目录：它不在上一栏里，直接作为右侧第一栏读入。
-      if (!node && i === 1 && !PV.paths.same(levels[i], state.root) && rootForPath(levels[i])) {
+      if (!node && i === 1 && !offset && !PV.paths.same(levels[i], state.root) && rootForPath(levels[i])) {
         node = { name: PV.paths.baseName(levels[i]), path: levels[i], isDir: true, kind: 'folder' };
         state.path.push(node);
         render();
@@ -1094,7 +1103,7 @@
         continue;
       }
       if (!node) break;
-      await selectNode(node, i - 1, { scroll: false, transaction });
+      await selectNode(node, i - 1 + offset, { scroll: false, transaction });
     }
     if (!navigationCurrent(transaction)) return;
     if (nav && nav.sel) {

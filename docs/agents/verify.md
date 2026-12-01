@@ -25,11 +25,13 @@ TestWithin 按当前平台验证路径边界和大小写规则，所有平台均
 - 界面 S1/C/M/P/E/F/R/D/L：渲染竞态、布局、SVG、查找、刷新、云目录（回放 `test/fixtures/ipc/` 录制）及界面所有权。
 - L1–L4：销毁窗格、保存中撤销、导航代次、遮挡和 picker 归属。
 - D4（界面右键刷新只请求目标）/ `TestDirectoryFolderCacheRefresh` / `TestDirectoryCacheLifecycleParity` / `TestKdocsFolderCacheRefresh`：单文件夹刷新、分页失效与旧请求隔离。
-- R3、D1–D3：本地目录收藏在项目根右侧打开；云目录多列导航、快捷方式解析到实际文档、分页滚动、连接授权与重新登录，回放 `d5` / `d6` / `d3` 录制。
+- `TestKdocsRootParsing` / `TestKdocsReconnectKeepsSavedRoot` / `TestKdocsPinMatchesDriveScope` / `TestKdocsShortcutWikiNeedsResolvedTarget`：链接形态、重连不换根、同为 `0` 号根的团队库按盘区分、快捷方式 Wiki 只指向已解析的目标。
+- R3、R4、D1–D3：本地目录收藏在项目根右侧打开；云目录多列导航、快捷方式解析到实际文档、分页滚动、连接授权与重新登录，回放 `d5` / `d6` / `d3` 录制；R4 恢复旧版导航快照（收藏目录曾被当作根）。
 - `TestIPCFixtureKdocs*`：`d3`–`d6` 由真实 `App` 生成，平时比对宿主输出是否一致；宿主行为变了用 `LIT_WRITE_IPC=1` 重新写出并审阅差异。
 - `TestIPCFixture*`：界面测试回放的录制与真实 `App` 输出同形；`TestBridge*`：契约与 Go 方法 / 事件逐项一致。
 - `KDOCS_E2E=1 go test -run TestKdocsLiveLocal`：同时需要 `test/e2e/kdocs.local.json`，才访问真实金山账号；该文件被 gitignore，普通 CI 与全量测试自动跳过。
-- 网页视图（WebView2 子视图）与网页读剪贴板的站点询问是原生行为，Electron 测试不覆盖；`desiredWebViews` / `normalizeWebURL` 的地址规则由 Go 测试覆盖，其余靠 Windows / macOS 的原生探针与人工验收。- TestProductDataMigration / TestProductMigrationFromFormerRuntime / TestProductMigrationDoesNotCopyLinks：
+- 网页视图（WebView2 子视图）与网页读剪贴板的站点询问是原生行为，Electron 测试不覆盖；`desiredWebViews` / `normalizeWebURL` 的地址规则由 Go 测试覆盖，其余靠 Windows / macOS 的原生探针与人工验收。
+- TestProductDataMigration / TestProductMigrationFromFormerRuntime / TestProductMigrationDoesNotCopyLinks：
   升级迁移、保留新数据、不恢复退出凭据、不导入不兼容密文、不复制链接或提交半成品。
 - scripts/verify-installer.ps1：CI 临时安装目录中验证产品身份、安装、升级及卸载。
 

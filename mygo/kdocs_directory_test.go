@@ -58,6 +58,8 @@ func TestKdocsRootParsing(t *testing.T) {
 		{name: "团队文档库根", input: "https://365.kdocs.cn/ent/10000001/9000000001/", fileID: "0", scopeID: "9000000001"},
 		{name: "分享链接", input: "https://www.kdocs.cn/l/teamShareX", fileID: "teamShareX", linkID: "teamShareX"},
 		{name: "wps 分享域名", input: "https://plus.wps.cn/l/teamShareX", fileID: "teamShareX", linkID: "teamShareX"},
+		{name: "团队链接多余路径段不支持", input: "https://365.kdocs.cn/ent/10000001/9000000001/7000000001/extra", errorKey: "KDOCS_LINK_UNSUPPORTED"},
+		{name: "分享链接多余路径段不支持", input: "https://www.kdocs.cn/l/teamShareX/extra", errorKey: "KDOCS_LINK_UNSUPPORTED"},
 		{name: "其他链接不支持", input: "https://www.kdocs.cn/p/123456", errorKey: "KDOCS_LINK_UNSUPPORTED"},
 		{name: "仿真域名拒绝", input: "https://kdocs.cn.evil.example/ent/1/2", errorKey: "UNSAFE_URL"},
 		{name: "裸路径拒绝", input: "a/b", errorKey: "BAD_REQUEST"},
@@ -326,5 +328,124 @@ func TestKdocsFolderCacheRefresh(t *testing.T) {
 	service.mu.Unlock()
 	if hit {
 		t.Fatal("old in-flight page repopulated cache")
+	}
+}
+
+func TestKdocsReconnectKeepsSavedRoot(t *testing.T) {
+	isolateState(t)
+	fixture := kdocsFixture(t)
+	service := newDirectoryPlugins()
+	service.activate("reconnect")
+	kdocsAuthorized(service)
+	details := "teamFolderDetails"
+	kdocsServers(t, service, fixture, func(tool string, args map[string]any) json.RawMessage {
+		switch tool {
+		case "get_file_info":
+			return fixture[details]
+		case "list_files":
+			return fixture["teamPage"]
+		}
+		return nil
+	})
+	mounted, err := service.connect(map[string]any{"providerId": "kdocs-skill", "rootId": "https://365.kdocs.cn/ent/10000001/9000000001/7000000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount := mounted.(map[string]any)
+	id := mount["id"].(string)
+	if _, err := service.connect(map[string]any{"id": id}); err != nil {
+		t.Fatalf("same root should reconnect: %v", err)
+	}
+	// 服务端换成另一个文件夹：已保存挂载不能悄悄改指向。
+	details = "teamChildDetails"
+	if _, err := service.connect(map[string]any{"id": id}); err == nil || err.Error() != "BAD_RESPONSE" {
+		t.Fatalf("reconnect adopted another folder: %v", err)
+	}
+	saved := service.mounts()
+	if len(saved) != 1 || saved[0]["rootId"] != "teamFolderX" || saved[0]["scopeId"] != "9000000001" {
+		t.Fatalf("saved mount changed: %v", saved)
+	}
+}
+
+func TestKdocsPinMatchesDriveScope(t *testing.T) {
+	isolateState(t)
+	fixture := kdocsFixture(t)
+	service := newDirectoryPlugins()
+	service.activate("pin-scope")
+	kdocsAuthorized(service)
+	kdocsServers(t, service, fixture, func(tool string, args map[string]any) json.RawMessage {
+		switch tool {
+		case "get_doclib_meta":
+			return fixture["teamDriveMeta"]
+		case "list_files":
+			return fixture["teamRootPage"]
+		}
+		return nil
+	})
+	first, err := service.connect(map[string]any{"providerId": "kdocs-skill", "rootId": "https://365.kdocs.cn/ent/10000001/9000000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.connect(map[string]any{"providerId": "kdocs-skill", "rootId": "https://365.kdocs.cn/ent/10000001/9000000002"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstID, secondID := first.(map[string]any)["id"].(string), second.(map[string]any)["id"].(string)
+	// 两个库的根 ID 都是 0；固定其中一个只能复用同盘的条目。
+	pinned, err := service.pin(firstID, "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pinned.(map[string]any)["id"]; got != firstID {
+		t.Fatalf("pin reused another drive's mount: %v (second %s)", got, secondID)
+	}
+	if len(service.mounts()) != 2 {
+		t.Fatalf("mounts: %v", service.mounts())
+	}
+}
+
+func TestKdocsShortcutWikiNeedsResolvedTarget(t *testing.T) {
+	isolateState(t)
+	fixture := kdocsFixture(t)
+	service := newDirectoryPlugins()
+	service.activate("wiki")
+	kdocsAuthorized(service)
+	targetLink := json.RawMessage(`{"code":0,"data":{"link_url":"https://www.kdocs.cn/p/777","name":"目标.otl"}}`)
+	kdocsServers(t, service, fixture, func(tool string, args map[string]any) json.RawMessage {
+		switch tool {
+		case "get_file_info":
+			return fixture["teamFolderDetails"]
+		case "list_files":
+			return fixture["teamPage"]
+		case "read_file":
+			return fixture["teamShortcutRead"]
+		case "get_file_link":
+			return targetLink
+		}
+		return nil
+	})
+	mounted, err := service.connect(map[string]any{"providerId": "kdocs-skill", "rootId": "https://365.kdocs.cn/ent/10000001/9000000001/7000000001"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mount := mounted.(map[string]any)
+	session, _, err := service.getNode(mount["id"].(string), mount["rootId"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.page(session, mount["rootId"].(string), "", false); err != nil {
+		t.Fatal(err)
+	}
+	link, err := service.open(mount["id"].(string), "teamShortcut")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := link.(map[string]any)
+	// 目标已解析但链接里没有可用的 link_id：不能退回快捷方式自己的 link_id 生成 Wiki。
+	if value["url"] != "https://www.kdocs.cn/p/777" {
+		t.Fatalf("target link: %v", value)
+	}
+	if _, has := value["wikiUrl"]; has {
+		t.Fatalf("wiki pointed at the shortcut: %v", value)
 	}
 }

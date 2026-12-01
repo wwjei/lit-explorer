@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 	"unicode"
@@ -474,9 +475,23 @@ func (c *kdocsPlugin) shortcutTarget(ctx context.Context, node directoryNode, ex
 	if err != nil {
 		return nil, err
 	}
-	if directoryText(directoryGet(body, "data.link_url"), 4096) == "" {
+	linkURL := directoryText(directoryGet(body, "data.link_url"), 4096)
+	if linkURL == "" {
 		return nil, fmt.Errorf("BAD_RESPONSE")
 	}
+	data, ok := body["data"].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("BAD_RESPONSE")
+	}
+	// 响应没有 link_id 时从 /l/<id> 形式的链接补上，调用方据此区分“目标已解析”。
+	if directoryText(data["link_id"], 256) == "" {
+		if u, err := url.Parse(linkURL); err == nil {
+			if parts := strings.Split(strings.Trim(u.Path, "/"), "/"); len(parts) == 2 && parts[0] == "l" && directoryRemoteID(parts[1]) {
+				data["link_id"] = parts[1]
+			}
+		}
+	}
+	data["resolved_target"] = true
 	return body, nil
 }
 
