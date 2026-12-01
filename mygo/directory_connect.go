@@ -119,6 +119,10 @@ func (s *directoryPluginService) connectWithSeq(input map[string]any, expectedSe
 		for _, one := range saved {
 			if one.ID == mountID {
 				m = one
+				// 旧版本的挂载没有盘号：固定时带来的所选盘号在这里补上，之后的请求才带 drive_id。
+				if m.ScopeID == "" {
+					m.ScopeID = directoryText(input["scopeId"], 256)
+				}
 			}
 		}
 		if m.ID == "" {
