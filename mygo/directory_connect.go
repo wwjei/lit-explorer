@@ -271,9 +271,11 @@ func (s *directoryPluginService) connectWithSeq(input map[string]any, expectedSe
 	}
 	next := s.savedLocked()
 	found := false
-	for _, one := range next {
-		if one.ID == m.ID {
+	for i := range next {
+		if next[i].ID == m.ID {
 			found = true
+			// 重连已保存的挂载时写回解析结果，旧版本保存的挂载会在这里补上盘号。
+			next[i] = m
 		}
 	}
 	if !found {

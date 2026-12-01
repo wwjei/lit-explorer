@@ -137,10 +137,23 @@ func (s *directoryPluginService) pin(mountID, nodeID string) (any, error) {
 		return nil, fmt.Errorf("SUPERSEDED")
 	}
 	input := map[string]any{"providerId": source.provider.ID, "rootId": node.ID, "scopeId": node.ScopeID, "name": node.Name, "token": source.token}
+	// 同一根 ID 可能属于不同团队库：优先同盘的挂载；旧版本保存的挂载没有盘号，才允许补上。
+	exactID, legacyID := "", ""
 	for _, m := range s.savedLocked() {
-		if m.ProviderID == source.provider.ID && m.RootID == node.ID && m.ScopeID == node.ScopeID {
-			input["id"] = m.ID
+		if m.ProviderID != source.provider.ID || m.RootID != node.ID {
+			continue
 		}
+		if m.ScopeID == node.ScopeID {
+			exactID = m.ID
+		} else if m.ScopeID == "" && legacyID == "" {
+			legacyID = m.ID
+		}
+	}
+	if exactID == "" {
+		exactID = legacyID
+	}
+	if exactID != "" {
+		input["id"] = exactID
 	}
 	s.mu.Unlock()
 	return s.connectWithSeq(input, &seq)

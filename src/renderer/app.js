@@ -1374,7 +1374,10 @@
     }
 
     if (!items.length) {
-      list.innerHTML = '<div class="col-note">' + '空目录' + '</div>';
+      // 云目录首页可能全是隐藏的点文件：仍要给出下一页入口，否则这一栏会卡住。
+      const more = col.cloud ? cloudMoreNote(ci) : null;
+      list.innerHTML = '<div class="col-note">' + (more ? '本页没有可见条目' : '空目录') + '</div>';
+      if (more) list.appendChild(more);
       return;
     }
 

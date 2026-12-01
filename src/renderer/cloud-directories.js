@@ -90,10 +90,12 @@
       + PV.icons.icon('close', '', 12) + '</button></div>').join('');
   }
   // 团队文档库根的 ID 都是 "0"，必须连同盘 ID 一起比较，否则会把另一个库的快捷项当成同一个。
+  // 旧版本保存的挂载没有盘号：同盘的优先，其次才是没有盘号的旧挂载。
   function pinnedMount(node) {
     if (!node || !node.cloud) return null;
-    return mounts.find((m) => m.rootId === node.cloud.nodeId
-      && (m.scopeId || '') === (node.cloud.scopeId || '')) || null;
+    const same = (m) => m.rootId === node.cloud.nodeId;
+    return mounts.find((m) => same(m) && (m.scopeId || '') === (node.cloud.scopeId || ''))
+      || mounts.find((m) => same(m) && !m.scopeId) || null;
   }
   function isPinned(node) { return !!pinnedMount(node); }
 
@@ -161,6 +163,8 @@
         if (pendingAttempt === input.attemptId) pendingAttempt = '';
         if (seq !== epoch || req !== requestId) return;
         await reloadMounts();
+        // 等待期间用户可能已经关闭或换开了表单，旧提交不能关掉或打开新的那个。
+        if (seq !== epoch || req !== requestId) return;
         closeDialog();
         hooks.opened(mountOf(connected.id) || connected);
       } catch (err) {

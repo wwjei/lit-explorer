@@ -367,6 +367,59 @@ func TestKdocsReconnectKeepsSavedRoot(t *testing.T) {
 	}
 }
 
+func TestKdocsLegacyMountAdoptsScope(t *testing.T) {
+	isolateState(t)
+	fixture := kdocsFixture(t)
+	service := newDirectoryPlugins()
+	service.activate("legacy")
+	kdocsAuthorized(service)
+	kdocsServers(t, service, fixture, func(tool string, args map[string]any) json.RawMessage {
+		switch tool {
+		case "get_file_info":
+			if args["file_id"] == "teamChild" {
+				return fixture["teamChildDetails"]
+			}
+			return fixture["teamFolderDetails"]
+		case "list_files":
+			return fixture["teamPage"]
+		}
+		return nil
+	})
+	// 旧版本保存的文件夹挂载没有盘号。
+	service.mu.Lock()
+	service.persistLocked([]directoryMount{
+		{ID: "legacy-root", ProviderID: "kdocs-skill", RootID: "teamFolderX", RootType: "folder", Name: "AI应用"},
+		{ID: "legacy-child", ProviderID: "kdocs-skill", RootID: "teamChild", RootType: "folder", Name: "子目录"},
+	})
+	service.mu.Unlock()
+	// 重连会把解析出的盘号写回已保存的挂载，而不是只留在会话里。
+	if _, err := service.connect(map[string]any{"id": "legacy-root"}); err != nil {
+		t.Fatal(err)
+	}
+	saved := service.mounts()
+	if len(saved) != 2 || saved[0]["scopeId"] != "9000000001" {
+		t.Fatalf("reconnect did not persist drive scope: %v", saved)
+	}
+	// 从同盘的目录固定子目录时，应复用旧的那条挂载而不是新增一条。
+	session, _, err := service.getNode("legacy-root", "teamFolderX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.page(session, "teamChild", "", false); err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := service.pin("legacy-root", "teamChild")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pinned.(map[string]any); got["id"] != "legacy-child" || got["scopeId"] != "9000000001" {
+		t.Fatalf("pin added a duplicate instead of adopting the legacy mount: %v", got)
+	}
+	if len(service.mounts()) != 2 {
+		t.Fatalf("duplicate mount: %v", service.mounts())
+	}
+}
+
 func TestKdocsPinMatchesDriveScope(t *testing.T) {
 	isolateState(t)
 	fixture := kdocsFixture(t)

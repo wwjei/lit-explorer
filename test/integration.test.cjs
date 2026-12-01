@@ -591,6 +591,42 @@ async function main() {
     openWorkspace(f.ws); await waitStubbedRows(runPage);
   });
 
+  await run('D8', '云目录首页全是隐藏文件时仍能加载下一页', async () => {
+    const f = await prepare(), runPage = await renderer();
+    const dir = { id: 'dotsRoot', kind: 'directory', modifiedAt: '1700000100', name: '点文件目录', scopeId: '9000000001', type: 'folder' };
+    const mount = { connected: true, id: 'mount-dots', name: '点文件目录', providerId: 'kdocs-skill', rootId: 'dotsRoot', rootKind: 'directory', scopeId: '9000000001' };
+    const item = (id, name) => ({ id, kind: 'document', modifiedAt: '1700000200', name, scopeId: '9000000001', type: 'file' });
+    const pages = {
+      '': { directory: dir, entries: [item('dot1', '.env'), item('dot2', '.gitignore')], nextCursor: 'page-two', hasMore: true },
+      'page-two': { directory: dir, entries: [item('visible', '可见文档.docx')], nextCursor: '', hasMore: false }
+    };
+    stub.handle(ipcMain, 'directoryCall', (_e, method, args = {}) => {
+      if (method === 'mounts') return { value: [mount] };
+      if (method === 'providers') return { value: [] };
+      if (method === 'list') return { value: pages[args.cursor || ''] || { directory: dir, entries: [], nextCursor: '', hasMore: false } };
+      return { value: true };
+    });
+    stubList(f.ws, ['local.md']); stubRead(() => ({ text: '# LOCAL', size: 7 }));
+    openWorkspace(f.ws);
+    const result = await runPage(`(async()=>{
+      await waitFor(()=>document.querySelector('[data-toggle-dot]'));
+      document.querySelector('[data-toggle-dot]').click();
+      await waitFor(()=>document.querySelector('.cloud-fav'));
+      document.querySelector('.cloud-fav').click();
+      await waitFor(()=>document.querySelector('#cols .col[data-col="1"] [data-cloud-more]'));
+      const note=document.querySelector('#cols .col[data-col="1"] .col-note')?.textContent||'';
+      document.querySelector('#cols .col[data-col="1"] [data-cloud-more]').click();
+      await waitFor(()=>[...document.querySelectorAll('#cols .col[data-col="1"] .row')].some(e=>e.textContent.includes('可见文档.docx')));
+      document.querySelector('[data-toggle-dot]').click();
+      return {note, loaded: true};
+    })()`);
+    ok('全是隐藏文件的首页仍给出加载下一页入口', result.note.includes('本页没有可见条目'), result);
+    ok('点击加载后下一页的可见文档出现', result.loaded === true, result);
+    stub.install(ipcMain, ['directoryCall', 'openExternalUrl']);
+    await runPage('PV.cloud.setProject(' + JSON.stringify(f.ws) + ')'); await clearPinnedColumns(runPage);
+    openWorkspace(f.ws); await waitStubbedRows(runPage);
+  });
+
   await run('D2', '云目录先读第一页，滚动到底再取下一页', async () => {
     const f = await prepare(), runPage = await renderer();
     const replay = stub.replay(ipcMain, ipcFixture('d6-kdocs-paging.json'));
