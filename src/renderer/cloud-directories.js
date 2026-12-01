@@ -1,50 +1,61 @@
-/* 通用目录插件界面：远程 node id 永远不进入本地文件系统导航。 */
+/* 云目录：连接表单 + 快速访问入口。目录浏览走 app.js 的统一多列导航。 */
 (function () {
   'use strict';
   const esc = PV.highlight.escapeAttr;
   const errors = {
-    AUTH_REQUIRED: '需要登录，请重新连接并在浏览器确认',
+    AUTH_REQUIRED: '金山登录已失效，请重新连接',
     CREDENTIAL_STORAGE: '无法更新本机安全凭据，请检查应用数据目录权限后重试',
     KDOCS_PERSONAL_ONLY: '金山连接仅支持 WPS 个人账号，请在浏览器切换账号',
+    KDOCS_LINK_UNSUPPORTED: '只能挂载文件夹或团队文档库，请粘贴文件夹链接而不是文档链接',
+    KDOCS_FOLDER_ONLY: '这个链接指向文档，不是文件夹；文档请用网页快捷方式打开',
     AUTH_DENIED: '你已拒绝授权，可重新连接', AUTH_EXPIRED: '授权已过期，请重新开始',
-    AUTH_FAILED: '服务端拒绝授权，请检查应用能力、权限和发布状态',
-    AUTH_UNSUPPORTED: '当前账户地区或令牌类型暂不支持此实验授权方式', FORBIDDEN: '没有权限，请检查应用权限和文档共享范围',
-    NOT_FOUND: '目录或文档已不存在', RATE_LIMITED: '服务请求过于频繁，请稍后重试',
-    NETWORK: '无法连接服务，请检查网络后重试', TIMEOUT: '请求超时，请重试',
-    OUTSIDE_MOUNT: '该对象不属于当前挂载的已发现目录', UNSAFE_URL: '服务返回了不允许打开的链接',
-    BAD_RESPONSE: '服务返回的数据不符合插件约定', PROVIDER_ERROR: '云服务拒绝了请求，请核对权限和根目录标识',
+    FORBIDDEN: '没有权限访问这个文件夹', NOT_FOUND: '目录或文档已不存在',
+    RATE_LIMITED: '服务请求过于频繁，请稍后重试', NETWORK: '无法连接服务，请检查网络后重试',
+    TIMEOUT: '请求超时，请重试', OUTSIDE_MOUNT: '该对象不属于当前云目录',
+    UNSAFE_URL: '服务返回了不允许打开的链接', BAD_RESPONSE: '服务返回的数据不符合插件约定',
+    BAD_REQUEST: '链接或文件夹 ID 无法识别', PROVIDER_ERROR: '云服务拒绝了请求，请核对权限后重试',
     LINK_UNAVAILABLE: '无法获取此文档的在线访问链接，请检查文档权限',
     LIMIT: '目录数据或挂载数量超过上限', BUSY: '请求处理中，请稍后重试'
   };
+  const fail = (code) => Object.assign(new Error(errors[code] || code), { code });
+
   let project = '', epoch = 0, requestId = 0;
   let pendingAttempt = '', authTimer = null, authWake = null;
-  function stopAuthWait() { clearTimeout(authTimer); if (authWake) authWake(); authWake = null; }
-  let mounts = [], providers = [], hooks = {}, current = null;
-  const trails = new Map();
-  let releaseWeb = null;
-  let contextMenu = null;
+  let mounts = [], providers = [], hooks = {};
+  let releaseWeb = null, menu = null;
   const dialog = document.createElement('dialog');
   dialog.className = 'cloud-dialog';
   document.body.appendChild(dialog);
+
+  function stopAuthWait() { clearTimeout(authTimer); if (authWake) authWake(); authWake = null; }
   async function call(method, args = {}) {
     const response = await pv.directoryCall(method, args);
-    if (response.error) throw Object.assign(new Error(errors[response.error] || response.error), { code: response.error });
+    if (response.error) throw fail(response.error);
     return response.value;
   }
-  function close() {
-    closeContextMenu();
+  function mountOf(id) { return mounts.find((m) => m.id === id) || null; }
+
+  function closeMenu() {
+    if (!menu) return;
+    const current = menu;
+    menu = null;
+    current.el.remove();
+    if (current.releaseWeb) current.releaseWeb();
+    if (current.focus && current.focus.isConnected) current.focus.focus({ preventScroll: true });
+  }
+  function closeDialog() {
+    closeMenu();
     stopAuthWait();
     if (pendingAttempt) { pv.directoryCall('cancel', { attemptId: pendingAttempt }).catch(() => {}); pendingAttempt = ''; }
     requestId++;
-    current = null;
     dialog.close();
     dialog.textContent = '';
     if (releaseWeb) releaseWeb();
     releaseWeb = null;
   }
-  function show(html) {
-    closeContextMenu();
-    dialog.innerHTML = '<div class="cloud-toolbar"><strong>参考来源</strong><button class="btn-quiet" data-cloud-close>关闭</button></div>' + html;
+  function showDialog(html) {
+    closeMenu();
+    dialog.innerHTML = html;
     if (!dialog.open) dialog.showModal();
     if (!releaseWeb && PV.web) releaseWeb = PV.web.acquireOcclusion();
   }
@@ -63,275 +74,292 @@
     const seq = ++epoch;
     project = root;
     mounts = [];
-    trails.clear();
-    close();
+    closeDialog();
     try {
       const [list, plugins] = await Promise.all([call('mounts'), call('providers')]);
       if (seq !== epoch) return;
       mounts = list; providers = plugins; hooks.changed();
     } catch (err) { if (seq === epoch) hooks.toast(err.message); }
   }
+
+  /* ---- 快速访问里的云目录入口：与本地收藏同一套行样式 ---- */
   function rows() {
     return mounts.map((m) => '<div class="row fav-row cloud-fav" data-cloud-mount="' + esc(m.id) + '" role="button" tabindex="0" title="'
-      + esc(m.name + (m.connected ? '（已连接）' : '（需要重新连接）')) + '">'
-      + PV.icons.icon('globe', '', 14) + '<span class="nm">' + esc(m.name)
-      + (m.connected ? '' : ' · 未连接') + '</span><button class="iconbtn" data-cloud-remove="' + esc(m.id)
-      + '" title="移除此来源" aria-label="移除此来源">' + PV.icons.icon('close', '', 12) + '</button></div>').join('');
+      + esc(m.name) + '">' + PV.icons.icon('cloud', 'c-cloud', 14) + '<span class="nm">' + esc(m.name) + '</span>'
+      + '<button class="iconbtn cloud-remove" data-cloud-remove="' + esc(m.id) + '" title="移除此云目录" aria-label="移除此云目录">'
+      + PV.icons.icon('close', '', 12) + '</button></div>').join('');
   }
+  // 团队文档库根的 ID 都是 "0"，必须连同盘 ID 一起比较，否则会把另一个库的快捷项当成同一个。
+  // 旧版本保存的挂载没有盘号：同盘的优先，其次才是没有盘号的旧挂载。
+  function pinnedMount(node) {
+    if (!node || !node.cloud) return null;
+    const same = (m) => m.rootId === node.cloud.nodeId;
+    return mounts.find((m) => same(m) && (m.scopeId || '') === (node.cloud.scopeId || ''))
+      || mounts.find((m) => same(m) && !m.scopeId) || null;
+  }
+  function isPinned(node) { return !!pinnedMount(node); }
+
+  /* ---- 连接表单：只有一个来源，不再堆授权方式 ---- */
   function connectForm(mount) {
     if (!project) { hooks.toast('请先打开项目'); return; }
     if (pendingAttempt) pv.directoryCall('cancel', { attemptId: pendingAttempt }).catch(() => {});
     pendingAttempt = ''; stopAuthWait();
     requestId++;
-    current = null;
-    const options = providers.map((p) => '<option value="' + esc(p.id) + '"' + (mount && mount.providerId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('');
-    show('<form class="cloud-connect"><h3>' + (mount ? '重新连接 ' + esc(mount.name) : '添加云目录') + '</h3>'
-      + '<label>目录插件<select name="providerId"' + (mount ? ' disabled' : '') + '>' + options + '</select></label>'
-      + '<label>名称<input name="name" maxlength="120" required value="' + esc(mount ? mount.name : '云文档') + '"' + (mount ? ' readonly' : '') + '></label>'
-      + '<label>目录链接 / 标识<input name="rootId" maxlength="4096" required value="' + esc(mount ? mount.rootId : '') + '"' + (mount ? ' readonly' : '') + '></label>'
-      + '<p class="cloud-input-hint"></p><p>令牌需具备对应的云文档 / 知识库读取权限，并能访问选择的文档或目录。单个文档请通过网页链接添加到快捷访问。Wiki 目录也能打开节点自身的文档。</p>'
-      + '<label>授权方式<select name=authMode><option value=kdocs hidden>金山官方浏览器登录</option><option value=token>手动输入访问令牌</option></select></label>'
-      + '<label data-auth-token hidden>访问令牌<input name="token" type="password" maxlength="4096" autocomplete="off" spellcheck="false"></label>'
-      + '<p data-auth-session>凭据只保留在本次连接会话；API 身份与网页预览登录分别管理。</p>'
-      + '<div data-auth-kdocs hidden><p>在浏览器中使用 WPS 个人账号确认授权。凭据保存在本机；系统安全存储可用时可保持登录，无需额外安装工具或复制令牌。</p><label class=cloud-reauth><input type=checkbox name=forceLogin>重新登录 / 切换金山账号</label><button type=button class=btn-quiet data-cloud-logout>退出金山登录</button><p>退出会清除 Lit 保存的金山授权，不影响浏览器或其他应用的登录。</p></div>'
-      + '<div class="cloud-message" aria-live="polite"></div><button class="btn-primary" type="submit">连接目录</button></form>');
-    dialog.querySelector('form').addEventListener('submit', async (event) => {
+    const name = mount ? mount.name : '';
+    const rootId = mount ? mount.rootId : '';
+    const title = mount ? '重新连接' : '添加金山云文档';
+    showDialog('<form class="cloud-connect">'
+      + '<div class="cloud-head"><h3>' + esc(title) + '</h3><button type="button" class="iconbtn" data-cloud-close title="关闭" aria-label="关闭">'
+      + PV.icons.icon('close', '', 14) + '</button></div>'
+      + '<label class="cloud-field">链接或文件夹 ID<input name="rootId" maxlength="4096" autocomplete="off" spellcheck="false" value="' + esc(rootId)
+      + '" placeholder="留空浏览“我的文档”，或粘贴文件夹 / 团队文档库链接"></label>'
+      + '<label class="cloud-field">名称<input name="name" maxlength="120" autocomplete="off" value="' + esc(name) + '" placeholder="自动使用文件夹名称"></label>'
+      + '<p class="cloud-hint">支持个人文档、文件夹和团队文档库，例如 https://365.kdocs.cn/ent/… 。首次连接会在浏览器打开 WPS 授权页，确认一次后即可保持登录。</p>'
+      + '<div class="cloud-message" aria-live="polite"></div>'
+      + '<div class="cloud-actions"><button class="btn-primary" type="submit">连接</button>'
+      + '<label class="cloud-reauth"><input type="checkbox" name="forceLogin">换一个账号</label>'
+      + '<button type="button" class="btn-quiet" data-cloud-logout>退出金山登录</button></div>'
+      + '</form>');
+    const form = dialog.querySelector('form');
+    const submit = async (event) => {
       event.preventDefault();
-      if (event.target.querySelector('[type=submit]').disabled) return;
-      const seq = epoch, req = ++requestId, form = event.target;
+      const button = form.querySelector('[type=submit]');
+      if (button.disabled) return;
+      const seq = epoch, req = ++requestId;
       pendingAttempt = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
-      const input = { attemptId: pendingAttempt, id: mount && mount.id, providerId: form.elements.providerId.value,
-        name: form.elements.name.value.trim(), rootId: form.elements.rootId.value.trim(), token: form.elements.token.value.trim() };
-      const mode = form.elements.authMode.value;
-      form.elements.token.value = '';
-      form.elements.authMode.disabled = true; form.elements.providerId.disabled = true;
-      const button = form.querySelector('[type=submit]'); button.disabled = true;
-      message('正在验证目录连接…');
+      const input = {
+        attemptId: pendingAttempt, id: mount && mount.id, providerId: 'kdocs-skill',
+        name: form.elements.name.value.trim(), rootId: form.elements.rootId.value.trim(), token: ''
+      };
+      button.disabled = true;
+      message(mount ? '正在重新连接…' : '正在检查金山登录状态…');
       try {
-        if (mode === 'kdocs') {
-          input.token = '';
-          message('正在检查金山登录状态…');
-          let status = await call('kdocsAuthStart', { attemptId: pendingAttempt, forceLogin: form.elements.forceLogin.checked });
-          if (seq !== epoch || req !== requestId) return;
-          let opened = '';
-          while (seq === epoch && req === requestId) {
-            if (status.phase === 'ready') { if (!status.persistent) hooks.toast('当前系统无法安全保存授权，金山登录仅本次运行有效'); break; }
-            if (status.url && status.url !== opened) {
-              opened = status.url;
-              await pv.openExternalUrl(status.url);
-            }
-            if (seq !== epoch || req !== requestId) return;
-            message(status.phase === 'preparing' ? '正在准备金山授权，请稍候…' : '请在浏览器中确认金山登录，完成后将自动连接目录。');
-            const box = dialog.querySelector('.cloud-message');
-            const link = document.createElement('button'); link.type = 'button'; link.className = 'btn-quiet'; link.textContent = '重新打开授权页';
-            link.addEventListener('click', () => pv.openExternalUrl(status.url).catch((err) => message(err.message)));
-            if (status.url) box.appendChild(link);
-            await new Promise((resolve) => { authWake = resolve; authTimer = setTimeout(resolve, status.interval * 1000); });
-            authWake = null;
-            if (seq !== epoch || req !== requestId) return;
-            status = await call('kdocsAuthPoll', { authId: status.authId });
+        let status = await call('kdocsAuthStart', { attemptId: pendingAttempt, forceLogin: form.elements.forceLogin.checked });
+        if (seq !== epoch || req !== requestId) return;
+        let opened = '';
+        while (seq === epoch && req === requestId && status.phase !== 'ready') {
+          if (status.url && status.url !== opened) {
+            opened = status.url;
+            await pv.openExternalUrl(status.url);
           }
           if (seq !== epoch || req !== requestId) return;
-          message('授权成功，正在验证目录…');
+          message('请在浏览器中用 WPS 账号确认登录，完成后会自动继续。');
+          const box = dialog.querySelector('.cloud-message');
+          if (status.url && !box.querySelector('button')) {
+            const again = document.createElement('button');
+            again.type = 'button'; again.className = 'btn-quiet'; again.textContent = '重新打开授权页';
+            again.addEventListener('click', () => pv.openExternalUrl(status.url).catch((err) => message(err.message)));
+            box.appendChild(again);
+          }
+          await new Promise((resolve) => { authWake = resolve; authTimer = setTimeout(resolve, Math.max(1, status.interval || 1) * 1000); });
+          authWake = null;
+          if (seq !== epoch || req !== requestId) return;
+          status = await call('kdocsAuthPoll', { authId: status.authId });
         }
-        const job = call('connect', input);
-        input.token = '';
-        const result = await job;
+        if (seq !== epoch || req !== requestId) return;
+        if (!status.persistent) hooks.toast('系统无法安全保存授权，这次登录只在本次运行有效');
+        message('正在读取目录…');
+        const connected = await call('connect', input);
         if (pendingAttempt === input.attemptId) pendingAttempt = '';
         if (seq !== epoch || req !== requestId) return;
         await reloadMounts();
-        await browse(result);
-      } catch (err) { input.token = ''; pv.directoryCall('cancel', { attemptId: input.attemptId }).catch(() => {}); if (pendingAttempt === input.attemptId) pendingAttempt = ''; if (seq === epoch && req === requestId) { message(err.message); button.disabled = false; form.elements.authMode.disabled = false; form.elements.providerId.disabled = !!mount; } }
-    });
-    const updateAuth = () => {
-      const form = dialog.querySelector('form'), mode = form.elements.authMode.value;
-      dialog.querySelector('[data-auth-kdocs]').hidden = mode !== 'kdocs';
-      dialog.querySelector('[data-auth-session]').hidden = mode === 'kdocs';
-      dialog.querySelector('[data-auth-token]').hidden = mode !== 'token';
-      form.elements.token.required = mode === 'token';
-    };
-    const updateProvider = () => {
-      const form = dialog.querySelector('form'), provider = providers.find((p) => p.id === form.elements.providerId.value);
-      dialog.querySelector('.cloud-input-hint').textContent = provider?.inputHint || '填写目录链接或标识';
-      form.elements.rootId.required = !provider?.defaultRootId;
-      form.elements.rootId.placeholder = provider?.defaultRootId ? '留空浏览我的文档' : '';
-      for (const option of form.elements.authMode.options) {
-        const allowed = option.value === (provider?.kdocsAuth ? 'kdocs' : 'token');
-        option.hidden = option.disabled = !allowed;
+        // 等待期间用户可能已经关闭或换开了表单，旧提交不能关掉或打开新的那个。
+        if (seq !== epoch || req !== requestId) return;
+        closeDialog();
+        hooks.opened(mountOf(connected.id) || connected);
+      } catch (err) {
+        pv.directoryCall('cancel', { attemptId: input.attemptId }).catch(() => {});
+        if (pendingAttempt === input.attemptId) pendingAttempt = '';
+        if (seq === epoch && req === requestId) { message(err.message); button.disabled = false; }
       }
-      form.elements.authMode.value = provider?.kdocsAuth ? 'kdocs' : 'token';
-      updateAuth();
     };
+    form.addEventListener('submit', submit);
     dialog.querySelector('[data-cloud-logout]').addEventListener('click', async (event) => {
-      const seq = epoch, req = requestId; event.target.disabled = true;
-      try { await call('kdocsLogout'); if (seq === epoch && req === requestId) { await reloadMounts(); message('已退出金山登录，下次连接将重新打开授权页'); } }
-      catch (err) { if (seq === epoch && req === requestId) message(err.message); }
-      finally { event.target.disabled = false; }
+      const seq = epoch, req = requestId;
+      event.target.disabled = true;
+      try {
+        await call('kdocsLogout');
+        if (seq === epoch && req === requestId) { await reloadMounts(); message('已退出金山登录，下次连接会重新打开授权页'); }
+      } catch (err) { if (seq === epoch && req === requestId) message(err.message); }
+      finally { if (event.target.isConnected) event.target.disabled = false; }
     });
-    dialog.querySelector('[name=providerId]').addEventListener('change', updateProvider);
-    dialog.querySelector('[name=authMode]').addEventListener('change', updateAuth); updateProvider();
-    dialog.querySelector('[name=name]').focus();
+    form.elements.rootId.focus();
   }
-  async function browse(mount) {
-    if (!mount.connected) { connectForm(mount); return; }
-    current = { mount, trail: trails.get(mount.id) || [{ id: mount.rootId, name: mount.name }], entries: [], next: '', directory: { id: mount.rootId, kind: mount.rootKind, name: mount.name } };
-    show('<div class="cloud-navigation"><button class="btn-quiet" data-cloud-up>上一级</button><strong class="cloud-path"></strong>'
-      + '<button class="btn-quiet" data-cloud-pin hidden>将此目录加入快捷访问</button><button class="btn-quiet" data-cloud-current-document hidden>打开当前文档</button><button class="btn-quiet" data-cloud-refresh>刷新</button></div><div class="cloud-message" aria-live="polite"></div>'
-      + '<div class="cloud-entries"></div><button class="btn-quiet" data-cloud-next hidden>加载更多</button><pre class="cloud-details" hidden></pre>');
-    await load(false);
+
+  /* ---- 目录读写：由 app.js 的多列导航调用 ---- */
+  async function ensureMount(mountId) {
+    const mount = mountOf(mountId);
+    if (!mount) throw fail('NOT_FOUND');
+    if (mount.connected) return mount;
+    await call('connect', { id: mount.id, providerId: mount.providerId, name: mount.name, rootId: mount.rootId });
+    await reloadMounts();
+    return mountOf(mountId) || mount;
   }
-  async function load(append, refresh = false) {
-    const state = current;
-    if (!state) return;
-    closeContextMenu();
-    const seq = epoch, req = ++requestId;
-    const node = state.trail[state.trail.length - 1];
-    const nextButton = dialog.querySelector('[data-cloud-next]'); nextButton.disabled = true;
-    if (refresh) { state.next = ''; nextButton.hidden = true; }
-    dialog.querySelector('.cloud-path').textContent = state.trail.map((n) => n.name).join(' / ');
-    dialog.querySelector('[data-cloud-up]').disabled = state.trail.length <= 1;
-    message('正在加载…');
-    try {
-      const result = await call('list', { mountId: state.mount.id, nodeId: node.id, cursor: append ? state.next : '', refresh });
-      if (seq !== epoch || req !== requestId || current !== state) return;
-      state.entries = [...new Map([...(append ? state.entries : []), ...result.entries].map((n) => [n.id, n])).values()];
-      state.next = result.nextCursor;
-      state.directory = result.directory;
-      dialog.querySelector('[data-cloud-pin]').hidden = node.id === state.mount.rootId;
-      dialog.querySelector('[data-cloud-current-document]').hidden = !state.directory.documentId;
-      trails.set(state.mount.id, state.trail.slice());
-      dialog.querySelector('.cloud-entries').innerHTML = state.entries.map((n, i) => '<div class="cloud-entry"><button class="btn-quiet cloud-entry-open" data-cloud-entry="' + i + '">'
-        + PV.icons.icon(n.kind === 'directory' ? 'folder' : 'file', '', 15) + '<span>' + esc(n.name) + '</span></button>'
-        + (n.documentId && n.kind === 'directory' ? '<button class="btn-quiet" data-cloud-document="' + i + '">打开文档</button>' : '')
-        + '<button class="btn-quiet" data-cloud-detail="' + i + '">详情</button></div>').join('');
-      nextButton.hidden = !state.next;
-      message(state.entries.length ? '' : '此目录为空');
-      dialog.querySelector('.cloud-details').hidden = true;
-    } catch (err) {
-      if (seq === epoch && req === requestId) {
-        message(err.message);
-        if (err.code === 'AUTH_REQUIRED') { await reloadMounts(); state.mount.connected = false;
-          dialog.querySelector('.cloud-message').insertAdjacentHTML('beforeend', ' <button class="btn-quiet" data-cloud-reconnect>重新连接</button>'); }
-      }
-    } finally { if (seq === epoch && req === requestId) nextButton.disabled = false; }
+  function toNode(mountId, entry) {
+    const isDir = entry.kind === 'directory';
+    return {
+      name: entry.name,
+      path: 'cloud://' + mountId + '/' + entry.id,
+      isDir,
+      kind: isDir ? 'folder' : 'file',
+      modifiedAt: entry.modifiedAt || '',
+      cloud: {
+        mountId, nodeId: entry.id, scopeId: entry.scopeId || '',
+        type: entry.type || '', linkId: entry.linkId || ''
+      },
+      cloudMountId: mountId,
+      cloudNodeId: entry.id
+    };
   }
-  async function openNode(index, detailsOnly, forceDocument = false) {
-    const state = current, node = state && (index < 0 ? state.directory : state.entries[index]);
-    if (!node) return;
-    if (!detailsOnly && !forceDocument && node.kind === 'directory') { state.trail.push({ id: node.id, name: node.name }); await load(false); return; }
-    const seq = epoch, req = ++requestId;
-    message(detailsOnly ? '正在查询详情…' : '正在获取文档链接…');
-    try {
-      const result = await call(detailsOnly ? 'details' : 'open', { mountId: state.mount.id, nodeId: node.id });
-      if (seq !== epoch || req !== requestId || current !== state) return;
-      if (detailsOnly) {
-        const box = dialog.querySelector('.cloud-details'); box.hidden = false;
-        box.textContent = JSON.stringify(result, null, 2); message('');
-      } else { close(); hooks.openWeb({ url: result.url, name: result.name, kind: 'web', isDir: false, cloudMountId: state.mount.id, cloudNodeId: node.id }); }
-    } catch (err) { if (seq === epoch && req === requestId) { message(err.message); if (err.code === 'AUTH_REQUIRED') { await reloadMounts(); state.mount.connected = false; dialog.querySelector('.cloud-message').insertAdjacentHTML('beforeend', ' <button class="btn-quiet" data-cloud-reconnect>重新连接</button>'); } } }
-  }
-  function closeContextMenu() {
-    if (!contextMenu) return;
-    const menu = contextMenu;
-    contextMenu = null;
-    menu.el.remove();
-    if (menu.releaseWeb) menu.releaseWeb();
-    if (menu.focus && menu.focus.isConnected) menu.focus.focus({ preventScroll: true });
-  }
-  async function refreshFolder(mount, node, workspace, view) {
-    if (workspace !== epoch) return;
-    if (!mount.connected) { connectForm(mount); return; }
-    if (current && current.mount.id === mount.id && current.trail.at(-1).id === node.id) {
-      await load(false, true);
-      return;
+  /** 只读入一页；下一页由 app.js 在滚动到底时用 nextCursor 继续。 */
+  async function listChildren(mountId, nodeId, refresh = false, cursor = '') {
+    const mount = await ensureMount(mountId);
+    const result = await call('list', { mountId: mount.id, nodeId, cursor: typeof cursor === 'string' ? cursor : '', refresh: refresh === true });
+    const seen = new Set();
+    const entries = [];
+    for (const entry of result.entries) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      entries.push(toNode(mount.id, entry));
     }
-    const req = requestId;
-    try {
-      await call('list', { mountId: mount.id, nodeId: node.id, cursor: '', refresh: true });
-      if (workspace === epoch && req === requestId && view === current) hooks.toast('已刷新：' + node.name);
-    } catch (err) {
-      if (workspace !== epoch || req !== requestId || view !== current || err.code === 'SUPERSEDED') return;
-      if (err.code === 'AUTH_REQUIRED') await reloadMounts();
-      if (workspace === epoch) hooks.toast(err.message);
-    }
+    return { directory: result.directory, entries, nextCursor: result.nextCursor || '' };
   }
-  document.addEventListener('contextmenu', (event) => {
-    const entry = event.target.closest('[data-cloud-entry]');
-    const shortcut = event.target.closest('[data-cloud-mount]');
-    const path = event.target.closest('.cloud-path');
-    let mount, node;
-    if (entry && current) { mount = current.mount; node = current.entries[+entry.dataset.cloudEntry]; }
-    else if (shortcut) {
-      mount = mounts.find((item) => item.id === shortcut.dataset.cloudMount);
-      if (mount) node = { id: mount.rootId, name: mount.name, kind: 'directory' };
-    } else if (path && current) { mount = current.mount; node = current.directory; }
-    if (!mount || !node || node.kind !== 'directory') return;
-    event.preventDefault();
-    event.stopPropagation(); // 快捷项不冒泡到本地文件系统右键菜单。
-    closeContextMenu();
+  async function resolve(mountId, nodeId) {
+    return call('open', { mountId, nodeId });
+  }
+  async function togglePin(node) {
+    if (!node || !node.cloud) return false;
+    const existing = pinnedMount(node);
+    if (existing) {
+      await call('remove', { mountId: existing.id });
+      await reloadMounts();
+      return false;
+    }
+    await call('pin', { mountId: node.cloud.mountId, nodeId: node.cloud.nodeId });
+    await reloadMounts();
+    return true;
+  }
+  function menuAt(event, entries, focus) {
+    closeMenu();
     const el = document.createElement('div');
-    el.className = 'cloud-context-menu'; el.setAttribute('role', 'menu');
-    const button = document.createElement('button');
-    button.type = 'button'; button.className = 'btn-quiet'; button.setAttribute('role', 'menuitem');
-    button.textContent = '刷新此文件夹'; button.dataset.cloudRefreshFolder = node.id;
-    el.appendChild(button);
+    el.className = 'cloud-context-menu';
+    el.setAttribute('role', 'menu');
+    for (const [label, run] of entries) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'btn-quiet'; button.setAttribute('role', 'menuitem');
+      button.textContent = label;
+      button.addEventListener('click', () => { closeMenu(); run().catch((err) => hooks.toast(err.message)); });
+      el.appendChild(button);
+    }
     (dialog.open ? dialog : document.body).appendChild(el);
     const rect = el.getBoundingClientRect();
     el.style.left = Math.max(8, Math.min(event.clientX, innerWidth - rect.width - 8)) + 'px';
     el.style.top = Math.max(8, Math.min(event.clientY, innerHeight - rect.height - 8)) + 'px';
-    const workspace = epoch, view = current;
-    contextMenu = { el, focus: entry || shortcut || path, releaseWeb: PV.web ? PV.web.acquireOcclusion() : null };
-    button.addEventListener('click', () => { closeContextMenu(); refreshFolder(mount, node, workspace, view).catch((err) => { if (workspace === epoch) hooks.toast(err.message); }); });
-    button.focus({ preventScroll: true });
-  }, true);
-  document.addEventListener('pointerdown', (event) => {
-    if (contextMenu && !contextMenu.el.contains(event.target)) closeContextMenu();
-  }, true);
-  document.addEventListener('keydown', (event) => {
-    if (contextMenu && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); closeContextMenu(); }
-  }, true);
-  document.addEventListener('scroll', closeContextMenu, true);
-  window.addEventListener('resize', closeContextMenu);
+    menu = { el, focus, releaseWeb: PV.web ? PV.web.acquireOcclusion() : null };
+    el.querySelector('button').focus({ preventScroll: true });
+  }
+  function openRowMenu(node, event) {
+    if (!node || !node.cloud) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (node.isDir) {
+      menuAt(event, [
+        [isPinned(node) ? '从快速访问移除' : '加入快速访问', () => togglePin(node)],
+        ['刷新此文件夹', async () => {
+          await call('list', { mountId: node.cloud.mountId, nodeId: node.cloud.nodeId, cursor: '', refresh: true });
+          hooks.refreshNode(node);
+        }]
+      ], event.target);
+      return;
+    }
+    const entries = [['在云文档打开', async () => {
+      const link = await resolve(node.cloud.mountId, node.cloud.nodeId);
+      const opened = await pv.openExternalUrl(link.url);
+      if (!opened || !opened.ok) throw new Error('无法打开这个链接');
+    }]];
+    if (node.cloud.type === 'shortcut' && node.cloud.linkId) {
+      entries.push(['在 Wiki 打开', async () => {
+        const link = await resolve(node.cloud.mountId, node.cloud.nodeId);
+        if (!link.wikiUrl) throw new Error('这个条目没有 Wiki 地址');
+        const opened = await pv.openExternalUrl(link.wikiUrl);
+        if (!opened || !opened.ok) throw new Error('无法打开 Wiki 链接');
+      }]);
+    }
+    menuAt(event, entries, event.target);
+  }
+  function openMountMenu(mount, event) {
+    if (!mount) return;
+    menuAt(event, [
+      ['刷新此目录', async () => {
+        await call('list', { mountId: mount.id, nodeId: mount.rootId, cursor: '', refresh: true });
+        hooks.refreshMount(mount);
+      }],
+      ['删除此云目录', async () => {
+        await call('remove', { mountId: mount.id });
+        hooks.removed(mount.id);
+        await reloadMounts();
+      }]
+    ], event.target);
+  }
 
-  dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); });
-  dialog.addEventListener('keydown', (event) => event.stopPropagation());
   document.addEventListener('click', (event) => {
-    const target = event.target.closest('[data-cloud-pin],[data-cloud-add],[data-cloud-mount],[data-cloud-remove],[data-cloud-close],[data-cloud-up],[data-cloud-next],[data-cloud-refresh],[data-cloud-entry],[data-cloud-detail],[data-cloud-document],[data-cloud-current-document],[data-cloud-reconnect]');
+    const target = event.target.closest('[data-cloud-add],[data-cloud-mount],[data-cloud-remove],[data-cloud-close]');
     if (!target) return;
     const run = async () => {
-      if (target.hasAttribute('data-cloud-close')) { close(); return; }
+      if (target.hasAttribute('data-cloud-close')) { closeDialog(); return; }
       if (target.hasAttribute('data-cloud-add')) { connectForm(); return; }
       if (target.hasAttribute('data-cloud-remove')) {
-        const seq = epoch, mountId = target.dataset.cloudRemove;
+        const mountId = target.dataset.cloudRemove;
         await call('remove', { mountId });
-        if (seq !== epoch) return;
-        // 已交给预览的网页也要关闭，不能在移除挂载后保留内容。
-        hooks.clearPreviews(mountId); trails.delete(mountId); close(); await reloadMounts(); return;
-      }
-      if (target.hasAttribute('data-cloud-mount')) { const mount = mounts.find((m) => m.id === target.dataset.cloudMount); if (mount) await browse(mount); return; }
-      if (target.hasAttribute('data-cloud-reconnect') && current) { connectForm(current.mount); return; }
-      if (target.hasAttribute('data-cloud-up') && current && current.trail.length > 1) { current.trail.pop(); await load(false); return; }
-      if (target.hasAttribute('data-cloud-next')) { await load(true); return; }
-      if (target.hasAttribute('data-cloud-refresh')) { await load(false, true); return; }
-      if (target.hasAttribute('data-cloud-pin') && current) {
-        const state = current, seq = epoch, req = ++requestId; target.disabled = true;
-        try {
-          await call('pin', { mountId: state.mount.id, nodeId: state.directory.id });
-          if (seq === epoch && req === requestId) { await reloadMounts(); message('已加入快捷访问'); }
-        } finally { if (target.isConnected) target.disabled = false; }
+        hooks.removed(mountId);
+        await reloadMounts();
         return;
       }
-      if (target.hasAttribute('data-cloud-current-document')) { await openNode(-1, false, true); return; }
-      if (target.hasAttribute('data-cloud-document')) { await openNode(+target.dataset.cloudDocument, false, true); return; }
-      if (target.hasAttribute('data-cloud-entry')) { await openNode(+target.dataset.cloudEntry, false); return; }
-      if (target.hasAttribute('data-cloud-detail')) await openNode(+target.dataset.cloudDetail, true);
+      if (target.hasAttribute('data-cloud-mount')) {
+        const mount = mountOf(target.dataset.cloudMount);
+        if (mount) await hooks.openMount(mount);
+      }
     };
     run().catch((err) => hooks.toast(err.message));
   });
   document.addEventListener('keydown', (event) => {
     const row = event.target.closest('[data-cloud-mount]');
-    if (row && !event.target.closest('button') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); event.stopImmediatePropagation(); row.click(); }
+    if (row && !event.target.closest('button') && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault(); event.stopImmediatePropagation(); row.click();
+    }
   });
-  PV.cloud = { init: (options) => { hooks = options; }, setProject, rows,
-    refresh: () => current ? load(false, true) : Promise.resolve() };
+  document.addEventListener('contextmenu', (event) => {
+    const row = event.target.closest('[data-cloud-mount]');
+    if (!row) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openMountMenu(mountOf(row.dataset.cloudMount), event);
+  }, true);
+  document.addEventListener('pointerdown', (event) => {
+    if (menu && !menu.el.contains(event.target)) closeMenu();
+  }, true);
+  document.addEventListener('keydown', (event) => {
+    if (menu && event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); closeMenu(); }
+  }, true);
+  document.addEventListener('scroll', closeMenu, true);
+  window.addEventListener('resize', closeMenu);
+
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeDialog(); });
+  dialog.addEventListener('keydown', (event) => event.stopPropagation());
+
+  PV.cloud = {
+    init: (options) => { hooks = options; },
+    setProject,
+    rows,
+    connectForm,
+    reconnect: (mountId) => { const mount = mountOf(mountId); if (mount) connectForm(mount); },
+    openMount: ensureMount,
+    listChildren,
+    resolve,
+    isPinned,
+    togglePin,
+    openRowMenu,
+    isActive: () => dialog.open,
+    close: closeDialog
+  };
 })();

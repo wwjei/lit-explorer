@@ -203,7 +203,7 @@ func TestIPCFixtureProvidersMatchHost(t *testing.T) {
 	isolateState(t)
 	app := &App{directoryPlugins: dpNewService()}
 	want := map[string]json.RawMessage{}
-	for _, name := range []string{"d1-drive-folders.json", "d3-kdocs.json", "d4-cloud-refresh.json"} {
+	for _, name := range []string{"d1-drive-folders.json", "d3-kdocs.json", "d4-cloud-refresh.json", "d5-kdocs-columns.json", "d6-kdocs-paging.json"} {
 		for _, step := range loadIPCFixture(t, name) {
 			if step.Method != "providers" {
 				continue

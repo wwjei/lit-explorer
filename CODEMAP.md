@@ -30,17 +30,18 @@
 | `find.js` | 查找条、全文命中、迁移及重渲染后重落高亮 |
 | `projects.js` | 项目条、布局快照、图标 picker session 和异步结果归属 |
 | `changes.js` | stat 基线与变更检测，工作区/任务/保存版本隔离 |
-| `cloud-directories.js` | 授权表单、目录、分页、详情、快捷项、`refreshFolder/closeContextMenu` |
+| `cloud-directories.js` | 连接表单、快捷项、云目录节点模型与右键菜单；每栏先读第一页，滚动加载下一页 |
 | `highlight.js` / `highlight/worker.js` | Worker 分词、缓存、虚拟列表、降级 |
 | `markdown.js` / `docpreview.js` | Markdown / Office DOM 渲染与安全清洗 |
 | `paths.js` / `icons.js` / `styles.css` | 路径展示、图标、布局与视觉 |
 
 ## 云目录
 
-- `src/shared/directory-providers.json`：版本化声明、固定 API 域名、目录根与节点映射。
-- `mygo/directory_*.go`：`DirectoryCall`（`directory_bridge.go`）、会话/已发现节点/游标授权；48 小时、128 页缓存；刷新文件夹失效其全部分页，版本检查阻止旧响应回填。
-- `mygo/kdocs_plugin.go` / `kdocs_protection_windows.go` / `kdocs_protection_darwin.go` / `src/shared/kdocs-skill.json`：官方浏览器授权、四个读取工具、DPAPI / 钥匙串保护。
-- `mygo/references.go`：原生目录选择授权与项目只读参考根。
+- `src/shared/directory-providers.json`：版本化清单；生产清单只含 `kdocs-skill`（目录根、字段映射与固定 operation）。通用 HTTP 目录协议只由 `mygo/testdata/fixture-providers.json` 的样例在测试中覆盖。
+- `mygo/directory_*.go`：`DirectoryCall`（`directory_bridge.go`）、会话/已发现节点/游标授权（`directory_plugins.go`）、团队链接与分享链接解析（`directory_connect.go`）、快捷方式目标文档与 Wiki 地址（`directory_nodes.go`）；48 小时、128 页缓存；刷新文件夹失效其全部分页，版本检查阻止旧响应回填。
+- `mygo/kdocs_plugin.go` / `kdocs_protection_windows.go` / `kdocs_protection_darwin.go` / `src/shared/kdocs-skill.json`：官方浏览器授权、五个读取工具（含团队盘元信息与快捷方式目标解析）、SSE 与 JSON 双格式、DPAPI / 钥匙串保护。
+- `mygo/ipc_kdocs_fixtures_test.go`：用真实 `App` 生成并校验云目录界面回放夹具 `test/fixtures/ipc/d3–d6`（`LIT_WRITE_IPC=1` 重新写出）。
+- `test/e2e/kdocs.local.json`（被 gitignore）：本机真实团队目录与凭据路径；`go test -run TestKdocsLiveLocal` 按需运行，缺失时跳过。- `mygo/references.go`：原生目录选择授权与项目只读参考根。
 - `pv.list(dir, requestId=0)` 的元信息事件带 requestId，只有当前列接受。
 
 ## 测试与构建

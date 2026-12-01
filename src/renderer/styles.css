@@ -905,27 +905,25 @@ body.has-web #toast.on{transform:translateY(0)}
 /* 最小列宽总和超过窗口时，让预览区横向滚动，始终为来源目录留一栏。 */
 .preview{max-width:calc(100% - 260px);overflow-x:auto}
 
-/* 云目录与本地路径分开浏览；打开文档时复用网页预览窗格。 */
-.cloud-dialog{width:min(760px,90vw);max-height:82vh;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);overflow:auto}
+/* 云目录：连接表单保持轻量，目录本身走主窗口的多列导航。 */
+.cloud-dialog{width:min(480px,92vw);padding:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--text);overflow:hidden;box-shadow:0 24px 64px #0004}
 .cloud-dialog::backdrop{background:#0006}
-.cloud-toolbar,.cloud-navigation,.cloud-entry{display:flex;align-items:center;gap:10px;justify-content:space-between}
-.cloud-toolbar{margin-bottom:14px}
-.cloud-navigation{position:sticky;top:0;background:var(--panel);padding-bottom:8px}
-.cloud-path{min-width:0;overflow-wrap:anywhere;flex:1}
-.cloud-connect{display:grid;gap:12px}
-.cloud-connect label{display:grid;gap:5px}
-.cloud-connect input,.cloud-connect select{background:var(--panel-2);color:var(--text);border:1px solid var(--line);padding:8px;border-radius:6px;width:100%}
-.cloud-connect p,.cloud-message{font-size:12px;color:var(--muted);line-height:1.6}
-.cloud-message{padding:8px 0;overflow-wrap:anywhere}
-.cloud-entry{border-bottom:1px solid var(--line-soft);padding:5px 0}
-.cloud-entry-open{min-width:0;flex:1;text-align:left;justify-content:flex-start;height:auto;white-space:normal}
-.cloud-entry-open span{overflow-wrap:anywhere}
-.cloud-details{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel-2);padding:12px;border-radius:8px}
-.cloud-fav .iconbtn{margin-left:auto;width:24px;height:24px}
-
-.cloud-connect .cloud-reauth{display:flex;align-items:center;gap:8px}
+.cloud-connect{display:grid;gap:14px;padding:18px 20px 20px}
+.cloud-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-2px 0 2px}
+.cloud-head h3{margin:0;font-size:15px;font-weight:600}
+.cloud-field{display:grid;gap:6px;font-size:12px;color:var(--muted)}
+.cloud-field input{background:var(--panel-2);color:var(--text);border:1px solid var(--line);padding:9px 10px;border-radius:8px;width:100%;font-size:13px}
+.cloud-field input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.cloud-hint{margin:0;font-size:12px;color:var(--muted);line-height:1.6}
+.cloud-message{min-height:18px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.cloud-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:2px}
+.cloud-actions .btn-primary{min-width:96px;justify-content:center}
+.cloud-reauth{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 .cloud-connect input[type=checkbox]{width:auto}
-
+.cloud-fav .cloud-remove{margin-left:auto;width:22px;height:22px;opacity:0;transition:opacity .12s}
+.cloud-fav:hover .cloud-remove,.cloud-fav:focus-within .cloud-remove{opacity:1}
+.col-badge{align-self:center;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--panel-2);border:1px solid var(--line);font-size:10px;line-height:16px;color:var(--muted)}
+.c-cloud{color:var(--muted)}
 .cloud-context-menu{position:fixed;z-index:1000;min-width:160px;padding:5px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--text);box-shadow:0 8px 28px #0003}
 .cloud-context-menu button{width:100%;justify-content:flex-start}
 

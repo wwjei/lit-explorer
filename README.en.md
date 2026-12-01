@@ -20,7 +20,10 @@ The application requires WebView2 Runtime, included with Windows 11 and usually 
 
 Browse local projects and read-only reference folders; preview Markdown, source, images, SVG, HTML, PDF, Word and PowerPoint.
 Pin and split previews, use Ctrl+F, zoom images, edit simple SVGs, or add web and cloud directory shortcuts.
-Cloud directory pages are cached for 48 hours during a connection. Right-click a folder to refresh only that folder.
+Cloud directories currently support Kingsoft/WPS personal documents, folders, 365 team libraries and folder share links;
+Feishu support has been removed. Click a shortcut to browse the cloud folder with the same multi-column navigation as local projects,
+and open documents through their online links. Cloud directory pages are cached for 48 hours during a connection.
+Right-click a folder, a cloud shortcut, or use the toolbar refresh to refresh only that folder.
 
 Builds are not code-signed. Verify downloaded executables against `SHA256SUMS.txt`.
 See [README.md](README.md) for full usage, development and release instructions.

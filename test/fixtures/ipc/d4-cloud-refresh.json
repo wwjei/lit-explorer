@@ -6,13 +6,13 @@
    "res": {
     "value": [
      {
+      "connected": true,
       "id": "mount-1",
-      "providerId": "fixture-drive",
-      "rootId": "root",
-      "rootType": "folder",
-      "name": "Cache",
+      "name": "AI应用",
+      "providerId": "kdocs-skill",
+      "rootId": "teamFolderX",
       "rootKind": "directory",
-      "connected": true
+      "scopeId": "9000000001"
      }
     ]
    }
@@ -23,112 +23,82 @@
    "res": {
     "value": [
      {
+      "apiVersion": 1,
+      "defaultRootId": "",
       "id": "fixture-drive",
-      "name": "示例文件夹",
-      "version": "1.0.0",
-      "rootKind": "directory",
-      "defaultRootId": "",
-      "kdocsAuth": false,
       "inputHint": "粘贴示例文件夹链接，或填写 folder token",
-      "apiVersion": 1
-     },
-     {
-      "id": "fixture-wiki",
-      "name": "示例 Wiki 目录",
-      "version": "1.0.0",
-      "rootKind": "directory",
-      "defaultRootId": "",
       "kdocsAuth": false,
-      "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
-      "apiVersion": 1
+      "name": "示例文件夹",
+      "rootKind": "directory",
+      "version": "1.0.0"
      },
      {
-      "id": "kdocs-skill",
-      "name": "金山云文档文件夹",
-      "version": "2.7.1",
+      "apiVersion": 1,
+      "defaultRootId": "",
+      "id": "fixture-wiki",
+      "inputHint": "粘贴具体 Wiki 节点链接，以该节点为目录入口",
+      "kdocsAuth": false,
+      "name": "示例 Wiki 目录",
       "rootKind": "directory",
+      "version": "1.0.0"
+     },
+     {
+      "apiVersion": 1,
       "defaultRootId": "@my-documents",
+      "id": "kdocs-skill",
+      "inputHint": "留空浏览“我的文档”；可粘贴文件夹 ID、365 团队文档库文件夹链接或分享链接。",
       "kdocsAuth": true,
-      "inputHint": "留空浏览“我的文档”，进入目标文件夹后可加入快捷访问；也可填写文件夹 ID。使用 WPS 个人账号在浏览器确认登录。",
-      "apiVersion": 1
+      "name": "金山云文档",
+      "rootKind": "directory",
+      "version": "2.7.1"
      }
     ]
    }
   },
   {
-   "call": "App.DirectoryCall",
-   "method": "list",
    "args": {
-    "mountId": "mount-1",
-    "nodeId": "root",
     "cursor": "",
+    "mountId": "mount-1",
+    "nodeId": "teamFolderX",
     "refresh": false
    },
-   "res": {
-    "value": {
-     "directory": {
-      "id": "root",
-      "name": "Cache",
-      "type": "folder",
-      "kind": "directory"
-     },
-     "entries": [
-      {
-       "id": "folderA",
-       "name": "资料",
-       "type": "folder",
-       "url": "",
-       "modifiedAt": "1700000000",
-       "kind": "directory"
-      },
-      {
-       "id": "docA",
-       "name": "设计说明",
-       "type": "docx",
-       "url": "https://tenant.example.com/docx/docA",
-       "modifiedAt": "1700000010",
-       "kind": "document"
-      },
-      {
-       "id": "folderC",
-       "name": "其他文件夹",
-       "type": "folder",
-       "url": "",
-       "modifiedAt": "",
-       "kind": "directory"
-      }
-     ],
-     "nextCursor": "next-page"
-    }
-   }
-  },
-  {
    "call": "App.DirectoryCall",
    "method": "list",
-   "args": {
-    "mountId": "mount-1",
-    "nodeId": "folderA",
-    "cursor": "",
-    "refresh": true
-   },
    "res": {
     "value": {
      "directory": {
-      "id": "folderA",
-      "name": "资料",
-      "type": "folder",
-      "url": "",
-      "modifiedAt": "1700000000",
-      "kind": "directory"
+      "id": "teamFolderX",
+      "kind": "directory",
+      "modifiedAt": "1700000100",
+      "name": "AI应用",
+      "scopeId": "9000000001",
+      "type": "folder"
      },
      "entries": [
       {
-       "id": "docB",
-       "name": "刷新后的内容",
-       "type": "docx",
-       "url": "",
-       "modifiedAt": "",
-       "kind": "document"
+       "id": "teamChild",
+       "kind": "directory",
+       "modifiedAt": "1700000110",
+       "name": "子目录",
+       "scopeId": "9000000001",
+       "type": "folder"
+      },
+      {
+       "id": "teamDoc",
+       "kind": "document",
+       "modifiedAt": "1700000120",
+       "name": "周报",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "teamShortcut",
+       "kind": "document",
+       "linkId": "teamLinkX",
+       "modifiedAt": "1700000125",
+       "name": "Wiki 索引.otl.link",
+       "scopeId": "9000000001",
+       "type": "shortcut"
       }
      ],
      "nextCursor": ""
@@ -136,32 +106,49 @@
    }
   },
   {
+   "args": {
+    "cursor": "",
+    "mountId": "mount-1",
+    "nodeId": "teamFolderX",
+    "refresh": true
+   },
    "call": "App.DirectoryCall",
    "method": "list",
-   "args": {
-    "mountId": "mount-1",
-    "nodeId": "folderA",
-    "cursor": "",
-    "refresh": false
-   },
    "res": {
     "value": {
      "directory": {
-      "id": "folderA",
-      "name": "资料",
-      "type": "folder",
-      "url": "",
-      "modifiedAt": "1700000000",
-      "kind": "directory"
+      "id": "teamFolderX",
+      "kind": "directory",
+      "modifiedAt": "1700000100",
+      "name": "AI应用",
+      "scopeId": "9000000001",
+      "type": "folder"
      },
      "entries": [
       {
-       "id": "docB",
-       "name": "刷新后的内容",
-       "type": "docx",
-       "url": "",
-       "modifiedAt": "",
-       "kind": "document"
+       "id": "teamChild",
+       "kind": "directory",
+       "modifiedAt": "1700000110",
+       "name": "子目录",
+       "scopeId": "9000000001",
+       "type": "folder"
+      },
+      {
+       "id": "teamDoc",
+       "kind": "document",
+       "modifiedAt": "1700000120",
+       "name": "周报",
+       "scopeId": "9000000001",
+       "type": "file"
+      },
+      {
+       "id": "teamShortcut",
+       "kind": "document",
+       "linkId": "teamLinkX",
+       "modifiedAt": "1700000125",
+       "name": "Wiki 索引.otl.link",
+       "scopeId": "9000000001",
+       "type": "shortcut"
       }
      ],
      "nextCursor": ""
@@ -169,96 +156,84 @@
    }
   },
   {
-   "call": "App.DirectoryCall",
-   "method": "list",
    "args": {
-    "mountId": "mount-1",
-    "nodeId": "root",
     "cursor": "",
+    "mountId": "mount-1",
+    "nodeId": "teamChild",
     "refresh": false
    },
+   "call": "App.DirectoryCall",
+   "method": "list",
    "res": {
     "value": {
      "directory": {
-      "id": "root",
-      "name": "Cache",
-      "type": "folder",
-      "kind": "directory"
+      "id": "teamChild",
+      "kind": "directory",
+      "modifiedAt": "1700000110",
+      "name": "子目录",
+      "scopeId": "9000000001",
+      "type": "folder"
      },
      "entries": [
       {
-       "id": "folderA",
-       "name": "资料",
-       "type": "folder",
-       "url": "",
-       "modifiedAt": "1700000000",
-       "kind": "directory"
+       "id": "teamGrand",
+       "kind": "directory",
+       "modifiedAt": "1700000115",
+       "name": "深层目录",
+       "scopeId": "9000000001",
+       "type": "folder"
       },
       {
-       "id": "docA",
-       "name": "设计说明",
-       "type": "docx",
-       "url": "https://tenant.example.com/docx/docA",
-       "modifiedAt": "1700000010",
-       "kind": "document"
-      },
-      {
-       "id": "folderC",
-       "name": "其他文件夹",
-       "type": "folder",
-       "url": "",
-       "modifiedAt": "",
-       "kind": "directory"
+       "id": "teamDocChild",
+       "kind": "document",
+       "modifiedAt": "1700000118",
+       "name": "子目录文档",
+       "scopeId": "9000000001",
+       "type": "file"
       }
      ],
-     "nextCursor": "next-page"
+     "nextCursor": ""
     }
    }
   },
   {
-   "call": "App.DirectoryCall",
-   "method": "list",
    "args": {
-    "mountId": "mount-1",
-    "nodeId": "root",
     "cursor": "",
+    "mountId": "mount-1",
+    "nodeId": "teamChild",
     "refresh": true
    },
+   "call": "App.DirectoryCall",
+   "method": "list",
    "res": {
     "value": {
      "directory": {
-      "id": "root",
-      "name": "Cache",
-      "type": "folder",
-      "kind": "directory"
+      "id": "teamChild",
+      "kind": "directory",
+      "modifiedAt": "1700000110",
+      "name": "子目录",
+      "scopeId": "9000000001",
+      "type": "folder"
      },
      "entries": [
       {
-       "id": "folderA",
-       "name": "资料",
-       "type": "folder",
-       "url": "",
-       "modifiedAt": "1700000000",
-       "kind": "directory"
+       "id": "teamGrand",
+       "kind": "directory",
+       "modifiedAt": "1700000115",
+       "name": "深层目录",
+       "scopeId": "9000000001",
+       "type": "folder"
       },
       {
-       "id": "docA",
-       "name": "设计说明",
-       "type": "docx",
-       "url": "https://tenant.example.com/docx/docA",
-       "modifiedAt": "1700000010",
-       "kind": "document"
-      },
-      {
-       "id": "folderC",
-       "name": "其他文件夹",
-       "type": "folder",
-       "url": "",
-       "modifiedAt": "",
-       "kind": "directory"
+       "id": "teamDocChild",
+       "kind": "document",
+       "modifiedAt": "1700000118",
+       "name": "子目录文档",
+       "scopeId": "9000000001",
+       "type": "file"
       }
      ],
-     "nextCursor": "next-page"
+     "nextCursor": ""
     }
    }
   }

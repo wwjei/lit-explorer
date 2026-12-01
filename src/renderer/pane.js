@@ -276,6 +276,9 @@
   /** 换工作区：临时预览列清空（正文与内容身份一起复位） */
   function resetTemp() {
     tempPane.node = null;
+    // 空窗格不再代表任何文件，变更标记也要一起清掉，否则刷新按钮会一直高亮
+    tempPane.changed = false;
+    tempPane.known = null;
     // 让还在读 / 解析的旧任务回来后写不进已清空的临时列
     if (tempPane.pending > 0) tempPane.reqId++;
     tempPane.svgEdit = false;

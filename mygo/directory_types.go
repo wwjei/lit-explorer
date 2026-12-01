@@ -42,6 +42,7 @@ type directoryProvider struct {
 	ErrorCodes   map[string]string   `json:"errorCodes"`
 	DocumentLink *directoryOperation `json:"documentLink"`
 	InputHint    string              `json:"inputHint"`
+	Library      *directoryOperation `json:"library"`
 	Root         struct {
 		Kind          string            `json:"kind"`
 		DefaultID     string            `json:"defaultId"`
@@ -69,6 +70,7 @@ type directoryMount struct {
 	ID         string `json:"id"`
 	ProviderID string `json:"providerId"`
 	RootID     string `json:"rootId"`
+	ScopeID    string `json:"scopeId,omitempty"`
 	Name       string `json:"name"`
 }
 type directoryNode struct {
@@ -76,6 +78,7 @@ type directoryNode struct {
 	DocumentID   string `json:"documentId,omitempty"`
 	DocumentType string `json:"documentType,omitempty"`
 	ScopeID      string `json:"scopeId,omitempty"`
+	LinkID       string `json:"linkId,omitempty"`
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Type         string `json:"type"`
@@ -211,8 +214,8 @@ func directoryNormalize(raw any, p directoryProvider, fields map[string]string) 
 		}
 		return directoryText(directoryGet(raw, field), max)
 	}
-	n := directoryNode{DocumentID: value("documentId", 256), DocumentType: value("documentType", 256), ScopeID: value("scopeId", 256), ID: value("id", 256), Name: value("name", 256), Type: value("type", 256), URL: value("url", 4096), ModifiedAt: value("modifiedAt", 256), Kind: "document"}
-	if !directoryRemoteID(n.ID) || n.Name == "" || !directoryRemoteID(n.Type) {
+	n := directoryNode{DocumentID: value("documentId", 256), DocumentType: value("documentType", 256), ScopeID: value("scopeId", 256), LinkID: value("linkId", 256), ID: value("id", 256), Name: value("name", 256), Type: value("type", 256), URL: value("url", 4096), ModifiedAt: value("modifiedAt", 256), Kind: "document"}
+	if !directoryRemoteID(n.ID) || n.Name == "" || !directoryRemoteID(n.Type) || (n.LinkID != "" && !directoryRemoteID(n.LinkID)) {
 		return n, fmt.Errorf("BAD_RESPONSE")
 	}
 	if field, ok := fields["hasChildren"]; ok {

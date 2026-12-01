@@ -35,7 +35,7 @@ func (s *directoryPluginService) details(mountID, nodeID string) (directoryNode,
 	if err != nil {
 		return node, err
 	}
-	if session.provider.Transport == "kdocs-skill" && node.ID != session.provider.Root.DefaultID {
+	if session.provider.Transport == "kdocs-skill" && node.ID != session.provider.Root.DefaultID && node.ID != "0" {
 		body, err := s.request(session, session.provider.Details, node, "")
 		if err != nil {
 			return node, err
@@ -97,7 +97,20 @@ func (s *directoryPluginService) open(mountID, nodeID string) (any, error) {
 		if name == "" {
 			name = node.Name
 		}
-		return map[string]any{"name": name, "url": target}, nil
+		result := map[string]any{"name": name, "url": target}
+		// 快捷方式的 Wiki 用实际文档的 link_id；只有目标没解析成功时才用快捷方式自身的。
+		if node.Type == "shortcut" {
+			linkID := directoryText(directoryGet(body, "data.link_id"), 256)
+			if linkID == "" && directoryGet(body, "data.resolved_target") != true {
+				linkID = node.LinkID
+			}
+			if linkID != "" {
+				if wiki, err := directoryURL("https://www.kdocs.cn/wiki/l/0l"+linkID, session.provider); err == nil {
+					result["wikiUrl"] = wiki
+				}
+			}
+		}
+		return result, nil
 	}
 	detail, err := s.documentDetails(session, node)
 	if err != nil {
@@ -123,11 +136,24 @@ func (s *directoryPluginService) pin(mountID, nodeID string) (any, error) {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("SUPERSEDED")
 	}
-	input := map[string]any{"providerId": source.provider.ID, "rootId": node.ID, "name": node.Name, "token": source.token}
+	input := map[string]any{"providerId": source.provider.ID, "rootId": node.ID, "scopeId": node.ScopeID, "name": node.Name, "token": source.token}
+	// 同一根 ID 可能属于不同团队库：优先同盘的挂载；旧版本保存的挂载没有盘号，才允许补上。
+	exactID, legacyID := "", ""
 	for _, m := range s.savedLocked() {
-		if m.ProviderID == source.provider.ID && m.RootID == node.ID {
-			input["id"] = m.ID
+		if m.ProviderID != source.provider.ID || m.RootID != node.ID {
+			continue
 		}
+		if m.ScopeID == node.ScopeID {
+			exactID = m.ID
+		} else if m.ScopeID == "" && legacyID == "" {
+			legacyID = m.ID
+		}
+	}
+	if exactID == "" {
+		exactID = legacyID
+	}
+	if exactID != "" {
+		input["id"] = exactID
 	}
 	s.mu.Unlock()
 	return s.connectWithSeq(input, &seq)

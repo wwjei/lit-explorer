@@ -41,7 +41,7 @@ func (s *directoryPluginService) loadCatalog(raw []byte) {
 	}
 	for _, p := range catalog.Providers {
 		if p.Transport == "kdocs-skill" {
-			if p.ID == "kdocs-skill" && p.Root.Kind == "directory" && p.List.Operation == "list" && p.Details.Operation == "details" && p.DocumentLink != nil && p.DocumentLink.Operation == "open" && len(p.DocumentHosts) > 0 {
+			if p.ID == "kdocs-skill" && p.Root.Kind == "directory" && p.List.Operation == "list" && p.Details.Operation == "details" && p.DocumentLink != nil && p.DocumentLink.Operation == "open" && (p.Library == nil || p.Library.Operation == "library") && len(p.DocumentHosts) > 0 {
 				s.providers[p.ID] = p
 				s.providerOrder = append(s.providerOrder, p.ID)
 			}
@@ -138,7 +138,7 @@ func (s *directoryPluginService) mounts() []map[string]any {
 	out := []map[string]any{}
 	for _, m := range s.savedLocked() {
 		_, connected := s.sessions[m.ID]
-		out = append(out, map[string]any{"id": m.ID, "providerId": m.ProviderID, "rootId": m.RootID, "name": m.Name, "rootKind": s.providers[m.ProviderID].Root.Kind, "connected": connected})
+		out = append(out, map[string]any{"id": m.ID, "providerId": m.ProviderID, "rootId": m.RootID, "scopeId": m.ScopeID, "name": m.Name, "rootKind": s.providers[m.ProviderID].Root.Kind, "connected": connected})
 	}
 	return out
 }
