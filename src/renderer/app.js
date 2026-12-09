@@ -920,6 +920,7 @@
     // 固定列装的是上一个工作区的文件，换工作区后一律清掉
     PV.pane.clearPins();
     PV.find.close();
+    if (PV.body.closeLightbox) PV.body.closeLightbox();
     PV.pane.resetTemp();
     // 换工作区后，上一个工作区的目录变更提示不再有意义
     dirtyDirs.clear();
@@ -1188,6 +1189,7 @@
   /* ============================ 渲染：外壳 ============================ */
   function setWelcome(on) {
     welcomeVisible = on;
+    if (on && PV.body.closeLightbox) PV.body.closeLightbox();
     $('#welcome').hidden = !on;
     paintLocation();
   }
