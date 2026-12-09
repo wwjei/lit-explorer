@@ -409,14 +409,22 @@
     noteLoaded(pane, node, { size: res.size, mtime: res.mtime }, task);
     PV.highlight.highlightFences(pane.body.querySelector('.prose'));
     markBrokenImages(pane);
-    pane.body.querySelector('.prose').addEventListener('click', (event) => {
+    const prose = pane.body.querySelector('.prose');
+    prose.addEventListener('click', (event) => {
       const a = event.target.closest('a');
-      if (!a) return;
-      const href = a.getAttribute('href');
-      if (!href || /^(https?:|mailto:)/i.test(href)) return;
+      if (a) {
+        const href = a.getAttribute('href');
+        if (!href || /^(https?:|mailto:)/i.test(href)) return;
+        event.preventDefault();
+        if (href.startsWith('#')) return;
+        hooks.openLocal(node.path, href).catch((err) => hooks.toast('无法打开链接：' + err.message));
+        return;
+      }
+      const img = event.target.closest('img');
+      if (!img || (img.complete && !img.naturalWidth)) return;
+      if (!(img.currentSrc || img.getAttribute('src'))) return;
       event.preventDefault();
-      if (href.startsWith('#')) return;
-      hooks.openLocal(node.path, href).catch((err) => hooks.toast('无法打开链接：' + err.message));
+      openImageFromProse(prose, img);
     });
   }
 
@@ -564,17 +572,282 @@
   }
 
   /** 在档位之间走一步；从「适应窗口」出发时，放大到 100%、缩小到 75% */
+  function nextZoomStep(cur, dir) {
+    if (!cur) return dir > 0 ? 1 : 0.75;
+    const at = ZOOM_STEPS.indexOf(cur);
+    const from = at < 0 ? ZOOM_STEPS.findIndex((z) => z > cur) : at + dir;
+    return ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, from))];
+  }
+
   function stepZoom(pane, dir) {
-    const cur = pane.zoom || 0;
-    let next;
-    if (!cur) {
-      next = dir > 0 ? 1 : 0.75;
-    } else {
-      const at = ZOOM_STEPS.indexOf(cur);
-      const from = at < 0 ? ZOOM_STEPS.findIndex((z) => z > cur) : at + dir;
-      next = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, from))];
+    setZoom(pane, nextZoomStep(pane.zoom || 0, dir));
+  }
+
+  /* ============================ Markdown 图片大图浮层 ============================ */
+  let lightbox = null;
+
+  function lightboxLabel(item) {
+    if (item.alt) return item.alt;
+    if (item.title) return item.title;
+    const raw = String(item.src || '').split('#')[0].split('?')[0];
+    if (!/^data:/i.test(raw)) {
+      const seg = raw.slice(raw.lastIndexOf('/') + 1);
+      if (seg) {
+        try { return decodeURIComponent(seg); } catch { return seg; }
+      }
     }
-    setZoom(pane, next);
+    return '图片预览';
+  }
+
+  function applyLightboxZoom() {
+    if (!lightbox) return;
+    const lb = lightbox;
+    lb.zoomVal.textContent = zoomText(lb.zoom);
+    lb.stage.classList.toggle('is-zoom', !!lb.zoom);
+    if (!lb.zoom) {
+      lb.img.style.width = '';
+      lb.img.style.height = '';
+      return;
+    }
+    if (!lb.img.naturalWidth) return;
+    lb.img.style.width = Math.max(24, Math.round(lb.img.naturalWidth * lb.zoom)) + 'px';
+    lb.img.style.height = 'auto';
+  }
+
+  function setLightboxZoom(zoom) {
+    if (!lightbox) return;
+    lightbox.zoom = zoom;
+    applyLightboxZoom();
+  }
+
+  function stepLightboxZoom(dir) {
+    if (!lightbox) return;
+    setLightboxZoom(nextZoomStep(lightbox.zoom || 0, dir));
+  }
+
+  function syncLightboxMetrics() {
+    if (!lightbox) return;
+    const lb = lightbox;
+    if (lb.img.naturalWidth && lb.img.naturalHeight) {
+      lb.dimEl.textContent = lb.img.naturalWidth + ' × ' + lb.img.naturalHeight;
+    } else {
+      lb.dimEl.textContent = '';
+    }
+    applyLightboxZoom();
+  }
+
+  function showLightboxItem(index) {
+    if (!lightbox) return;
+    const lb = lightbox;
+    const total = lb.items.length;
+    lb.index = ((index % total) + total) % total;
+    const item = lb.items[lb.index];
+    lb.zoom = 0;
+    lb.stage.scrollTop = 0;
+    lb.stage.scrollLeft = 0;
+    lb.dimEl.textContent = '';
+    const label = lightboxLabel(item);
+    lb.titleEl.textContent = label;
+    lb.titleEl.title = item.title && item.alt && item.title !== item.alt
+      ? item.alt + ' - ' + item.title
+      : (item.title || label);
+    lb.countEl.hidden = total <= 1;
+    lb.countEl.textContent = total > 1 ? (lb.index + 1) + ' / ' + total : '';
+    lb.prevBtn.hidden = total <= 1;
+    lb.nextBtn.hidden = total <= 1;
+    lb.el.classList.toggle('has-nav', total > 1);
+    lb.img.src = item.src;
+    lb.img.alt = item.alt;
+    if (item.title) lb.img.title = item.title;
+    else lb.img.removeAttribute('title');
+    applyLightboxZoom();
+    if (lb.img.complete) {
+      if (lb.img.naturalWidth) syncLightboxMetrics();
+      else lb.dimEl.textContent = '无法显示';
+    }
+  }
+
+  function closeLightbox() {
+    const lb = lightbox;
+    if (!lb) return;
+    lightbox = null;
+    document.removeEventListener('keydown', lb.onDocKey, true);
+    if (lb.releaseWeb) lb.releaseWeb();
+    lb.el.remove();
+    if (lb.prevFocus && lb.prevFocus.isConnected) {
+      try { lb.prevFocus.focus({ preventScroll: true }); } catch { /* 忽略不可聚焦节点 */ }
+    }
+  }
+
+  function openLightbox(items, index) {
+    closeLightbox();
+    const el = document.createElement('div');
+    el.className = 'md-lightbox';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', '图片大图预览');
+    el.tabIndex = -1;
+    el.innerHTML = '<div class="md-lightbox-head">'
+      + '<div class="md-lightbox-meta">'
+      + '<span class="md-lightbox-title"></span>'
+      + '<span class="md-lightbox-dim"></span>'
+      + '</div>'
+      + '<div class="md-lightbox-tools">'
+      + '<span class="md-lightbox-count" hidden></span>'
+      + '<div class="pv-zoom md-lightbox-zoom">'
+      + '<button type="button" data-lb="zoom-out" title="缩小（也可 Ctrl+滚轮）" aria-label="缩小">'
+      + icon('zoomOut', '', 13) + '</button>'
+      + '<button type="button" class="zoom-val" data-lb="zoom-reset" title="点一下回到适应窗口">适应</button>'
+      + '<button type="button" data-lb="zoom-in" title="放大（也可 Ctrl+滚轮）" aria-label="放大">'
+      + icon('zoomIn', '', 13) + '</button>'
+      + '</div>'
+      + '<button type="button" class="iconbtn md-lightbox-close" data-lb="close" title="关闭 (Esc)" aria-label="关闭大图预览">'
+      + icon('close', '', 15) + '</button>'
+      + '</div>'
+      + '</div>'
+      + '<div class="md-lightbox-stage">'
+      + '<img class="md-lightbox-img" draggable="false" alt="">'
+      + '<button type="button" class="md-lightbox-nav is-prev" data-lb="prev" title="上一张 (←)" aria-label="上一张" hidden>'
+      + icon('chevron', '', 20) + '</button>'
+      + '<button type="button" class="md-lightbox-nav is-next" data-lb="next" title="下一张 (→)" aria-label="下一张" hidden>'
+      + icon('chevron', '', 20) + '</button>'
+      + '</div>';
+
+    const onDocKey = (e) => {
+      if (lightbox !== lb) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeLightbox();
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (lb.items.length > 1) showLightboxItem(lb.index - 1);
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (lb.items.length > 1) showLightboxItem(lb.index + 1);
+        return;
+      }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        lb.stage.scrollBy({ top: e.key === 'ArrowDown' ? 120 : -120 });
+        return;
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stepLightboxZoom(1);
+        return;
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stepLightboxZoom(-1);
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setLightboxZoom(0);
+        return;
+      }
+      if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && ['f', 'b', 'o'].includes(String(e.key || '').toLowerCase()))) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (e.key === 'Enter' && !el.contains(e.target)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+
+    const lb = {
+      el: el,
+      stage: el.querySelector('.md-lightbox-stage'),
+      img: el.querySelector('.md-lightbox-img'),
+      titleEl: el.querySelector('.md-lightbox-title'),
+      dimEl: el.querySelector('.md-lightbox-dim'),
+      countEl: el.querySelector('.md-lightbox-count'),
+      zoomVal: el.querySelector('[data-lb="zoom-reset"]'),
+      prevBtn: el.querySelector('[data-lb="prev"]'),
+      nextBtn: el.querySelector('[data-lb="next"]'),
+      items: items,
+      index: 0,
+      zoom: 0,
+      prevFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+      releaseWeb: PV.web ? PV.web.acquireOcclusion() : null,
+      onDocKey: onDocKey
+    };
+
+    let downOutsideStage = false;
+    el.addEventListener('pointerdown', (e) => {
+      downOutsideStage = e.target !== lb.stage;
+    });
+    el.addEventListener('click', (e) => {
+      const ignore = downOutsideStage;
+      downOutsideStage = false;
+      const btn = e.target.closest('button[data-lb]');
+      if (btn) {
+        const act = btn.dataset.lb;
+        if (act === 'close') closeLightbox();
+        else if (act === 'zoom-in') stepLightboxZoom(1);
+        else if (act === 'zoom-out') stepLightboxZoom(-1);
+        else if (act === 'zoom-reset') setLightboxZoom(0);
+        else if (act === 'prev') showLightboxItem(lb.index - 1);
+        else if (act === 'next') showLightboxItem(lb.index + 1);
+        return;
+      }
+      if (!ignore && e.target === lb.stage && e.offsetX < lb.stage.clientWidth && e.offsetY < lb.stage.clientHeight) {
+        closeLightbox();
+      }
+    });
+    el.addEventListener('keydown', (e) => { e.stopPropagation(); });
+    lb.stage.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      stepLightboxZoom(e.deltaY < 0 ? 1 : -1);
+    }, { passive: false });
+    lb.img.addEventListener('load', () => {
+      if (lightbox === lb) syncLightboxMetrics();
+    });
+    lb.img.addEventListener('error', () => {
+      if (lightbox !== lb) return;
+      lb.dimEl.textContent = '无法显示';
+      lb.img.style.width = '';
+      lb.img.style.height = '';
+    });
+
+    lightbox = lb;
+    document.body.appendChild(el);
+    document.addEventListener('keydown', onDocKey, true);
+    showLightboxItem(index);
+    el.focus({ preventScroll: true });
+  }
+
+  function openImageFromProse(prose, clickedImg) {
+    const items = [];
+    let start = -1;
+    for (const el of prose.querySelectorAll('img')) {
+      if (el.closest('a')) continue;
+      if (el.complete && !el.naturalWidth) continue;
+      const src = el.currentSrc || el.getAttribute('src');
+      if (!src) continue;
+      if (el === clickedImg) start = items.length;
+      items.push({
+        src: src,
+        alt: el.getAttribute('alt') || '',
+        title: el.getAttribute('title') || ''
+      });
+    }
+    if (!items.length) return;
+    openLightbox(items, start >= 0 ? start : 0);
   }
 
   /**
@@ -711,6 +984,7 @@
     /* 顶部按钮分派用 */
     setZoom: setZoom,
     stepZoom: stepZoom,
-    toggleSeq: toggleSeq
+    toggleSeq: toggleSeq,
+    closeLightbox: closeLightbox
   };
 })();

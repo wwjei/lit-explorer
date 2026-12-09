@@ -15,6 +15,7 @@
  *   C4     重新读取时晚到的旧响应不能覆盖新内容
  *   M1     Markdown 图片：宿主解析出的地址渲染，越界与缺失落成占位
  *   M2     Markdown 元数据与本地链接导航
+ *   M3     Markdown 图片点击弹出浮层大图预览、缩放、切换与关闭
  *   R2     外部参考目录快捷访问、预览与移除（回放 r2 录制）
  *   D1/D3/D4  云目录：通用文件夹 / Wiki 目录、金山、右键刷新（回放 d1/d3/d4 录制）
  *   R1     全局刷新只重读变化的预览
@@ -396,6 +397,142 @@ async function main() {
     ok('YAML 元数据完整展示', result.metadata.includes('name: sample') && result.metadata.includes('version: 2.7.5'), result);
     ok('列头保持单行高度，来源列表可见', result.height <= 50 && result.visible, result);
     ok('本地相对链接在应用中打开目标预览', true);
+  });
+
+  await run('M3', 'Markdown 图片点击弹出浮层大图预览、缩放、切换与关闭', async () => {
+    const f = await prepare();
+    const runPage = await renderer();
+    const png1 = 'data:image/png;base64,' + Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64').toString('base64');
+    const png2 = 'data:image/png;base64,' + Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAADklEQVR42mNk+M9QzwAEjAGBC0R3vAAAAABJRU5ErkJggg==',
+      'base64').toString('base64');
+
+    stubList(f.ws, ['gallery.md', 'linked.md']);
+    stubRead((_e, p) => {
+      if (String(p).endsWith('linked.md')) return { text: '# LINKED_TARGET', size: 15 };
+      return {
+        text: [
+          '![第一张图](figures/one.png "图一说明")',
+          '![第二张图](figures/two.png)',
+          '[![带链接的图](figures/badge.png)](./linked.md)'
+        ].join('\n\n'),
+        size: 120
+      };
+    });
+    stub.handle(ipcMain, 'resolveImages', () => ({
+      items: [
+        { src: 'figures/one.png', url: png1 },
+        { src: 'figures/two.png', url: png2 },
+        { src: 'figures/badge.png', url: png1 }
+      ]
+    }));
+    openWorkspace(f.ws);
+    await waitStubbedRows(runPage);
+
+    const m3 = await runPage(`(async()=>{
+      const pane=()=>document.querySelector('.pane:not(.is-pinned)');
+      [...document.querySelectorAll('.row')].find(e=>e.textContent.includes('gallery.md')).click();
+      await waitFor(()=>pane().querySelectorAll('.prose img').length===3);
+      await waitFor(()=>[...pane().querySelectorAll('.prose img')].every(i=>i.complete && i.naturalWidth>0));
+
+      const imgs=[...pane().querySelectorAll('.prose img')];
+      imgs[0].click();
+      await waitFor(()=>document.querySelector('.md-lightbox'));
+      const openInfo={
+        title:document.querySelector('.md-lightbox-title').textContent,
+        dim:document.querySelector('.md-lightbox-dim').textContent,
+        count:document.querySelector('.md-lightbox-count').textContent,
+        src:document.querySelector('.md-lightbox-img').getAttribute('src'),
+        zoom:document.querySelector('[data-lb="zoom-reset"]').textContent
+      };
+
+      document.querySelector('[data-lb="zoom-in"]').click();
+      const zoomedIn={
+        label:document.querySelector('[data-lb="zoom-reset"]').textContent,
+        isZoom:document.querySelector('.md-lightbox-stage').classList.contains('is-zoom'),
+        width:document.querySelector('.md-lightbox-img').style.width
+      };
+      document.dispatchEvent(new KeyboardEvent('keydown',{key:'0',bubbles:true,cancelable:true}));
+      const zoomReset=document.querySelector('[data-lb="zoom-reset"]').textContent;
+
+      document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+      await waitFor(()=>document.querySelector('.md-lightbox-title').textContent==='第二张图');
+      const nextInfo={
+        title:document.querySelector('.md-lightbox-title').textContent,
+        count:document.querySelector('.md-lightbox-count').textContent,
+        src:document.querySelector('.md-lightbox-img').getAttribute('src')
+      };
+
+      // 点击浮层里的图片本身不关闭浮层
+      document.querySelector('.md-lightbox-img').click();
+      const staysOnImgClick=!!document.querySelector('.md-lightbox');
+
+      // Esc 只关闭浮层，不清空当前文件的选中态与预览
+      document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      await waitFor(()=>!document.querySelector('.md-lightbox'));
+      const afterEsc={
+        selected:document.querySelector('.row.is-sel .nm')?.textContent,
+        proseStill:!!pane().querySelector('.prose')
+      };
+
+      // 点空白背景也可以关闭浮层
+      imgs[1].click();
+      await waitFor(()=>document.querySelector('.md-lightbox'));
+      document.querySelector('.md-lightbox-stage').click();
+      await waitFor(()=>!document.querySelector('.md-lightbox'));
+
+      // 被链接包裹的图片走链接导航，不弹出浮层
+      imgs[2].click();
+      await waitFor(()=>pane().querySelector('.prose')?.textContent.includes('LINKED_TARGET'));
+      const linkedLightbox=!!document.querySelector('.md-lightbox');
+
+      return { openInfo, zoomedIn, zoomReset, nextInfo, staysOnImgClick, afterEsc, linkedLightbox };
+    })()`);
+
+    eq('浮层标题显示图片 alt', m3.openInfo.title, '第一张图');
+    eq('浮层显示图片原始尺寸', m3.openInfo.dim, '1 × 1');
+    eq('多图计数排除链接内图片（仅 2 张）', m3.openInfo.count, '1 / 2');
+    eq('浮层展示点击的图片地址', m3.openInfo.src, png1);
+    eq('默认缩放为适应窗口', m3.openInfo.zoom, '适应');
+    eq('放大一档显示 100%', m3.zoomedIn.label, '100%');
+    ok('放大后应用像素宽度样式', m3.zoomedIn.isZoom && m3.zoomedIn.width.endsWith('px'), m3.zoomedIn);
+    eq('按 0 恢复适应窗口', m3.zoomReset, '适应');
+    eq('方向键切换到下一张图', m3.nextInfo.title, '第二张图');
+    eq('切换到第二张图后计数更新', m3.nextInfo.count, '2 / 2');
+    eq('第二张图地址正确', m3.nextInfo.src, png2);
+    ok('点击大图本身不会误关浮层', m3.staysOnImgClick);
+    eq('Esc 关闭浮层后仍保持原文件选中', m3.afterEsc.selected, 'gallery.md');
+    ok('Esc 关闭浮层后正文仍在', m3.afterEsc.proseStill);
+    ok('被链接包裹的图片走链接跳转而不是开浮层', !m3.linkedLightbox);
+
+    // 验证浮层开启期间独立遮挡网页视图，关闭后释放
+    const occ = await runPage(`(async()=>{
+      const pane=()=>document.querySelector('.pane:not(.is-pinned)');
+      [...document.querySelectorAll('.row')].find(e=>e.textContent.includes('gallery.md')).click();
+      await waitFor(()=>pane().querySelector('.prose img'));
+      const temp=PV.pane.allPanes()[0];
+      const fakeWeb={node:{kind:'web',url:'https://example.test/',path:'https://example.test/',name:'web'},
+        el:{hidden:false},body:{getBoundingClientRect:()=>({left:0,top:0,width:100,height:100})}};
+      const origAll=PV.pane.allPanes;
+      PV.pane.allPanes=()=>[temp, fakeWeb];
+      PV.web.sync();
+      const before=document.body.classList.contains('has-web');
+      pane().querySelector('.prose img').click();
+      await waitFor(()=>document.querySelector('.md-lightbox'));
+      PV.web.sync();
+      const during=document.body.classList.contains('has-web');
+      document.querySelector('[data-lb="close"]').click();
+      await waitFor(()=>!document.querySelector('.md-lightbox'));
+      PV.web.sync();
+      const after=document.body.classList.contains('has-web');
+      PV.pane.allPanes=origAll;
+      PV.web.sync();
+      return { before, during, after };
+    })()`);
+    ok('打开浮层时遮挡原生网页视图，关闭后恢复', occ.before && !occ.during && occ.after, occ);
+    stub.install(ipcMain, ['resolveImages']);
   });
 
   await run('R2', '外部参考目录快捷访问、预览与移除', async () => {

@@ -659,13 +659,56 @@ kbd{
 .prose th{background:var(--panel-2);font-weight:500;color:var(--text-2)}
 .prose tbody tr:hover{background:var(--panel-2)}
 .prose del{color:var(--muted)}
-/* 正文图片：限宽、圆角；白底让深色主题下的透明 PNG / SVG 也能看清 */
-.prose img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line-soft);background:#fff}
+/* 正文图片：限宽、圆角；白底让深色主题下的透明 PNG / SVG 也能看清；可点击查看大图 */
+.prose img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--line-soft);background:#fff;cursor:zoom-in}
+.prose a img{cursor:pointer}
 /* 图片没加载出来的占位：显示 alt 与原因，不留碎图标 */
 .md-img-missing{display:inline-flex;align-items:baseline;gap:6px;padding:2px 8px;
   border:1px dashed var(--line-strong);border-radius:6px;color:var(--muted);font-size:12px}
 .md-img-missing .why{opacity:.75}
 .md-table-wrap{overflow-x:auto}
+
+/* ============ Markdown 图片大图浮层 ============ */
+.md-lightbox{
+  position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;
+  background:rgba(11,13,18,.86);color:#e7eaf0;
+  -webkit-app-region:no-drag;outline:none;
+  animation:mdLbIn .14s ease both;
+}
+@keyframes mdLbIn{from{opacity:0}to{opacity:1}}
+.md-lightbox-head{
+  flex:none;height:46px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:0 12px 0 16px;background:rgba(22,25,32,.92);border-bottom:1px solid rgba(255,255,255,.1);
+}
+.md-lightbox-meta{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px}
+.md-lightbox-title{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.md-lightbox-dim{flex:none;font-size:11.5px;color:#9aa3b2;font-variant-numeric:tabular-nums}
+.md-lightbox-tools{flex:none;display:flex;align-items:center;gap:8px}
+.md-lightbox-count{font-size:12px;color:#aeb8c6;font-variant-numeric:tabular-nums;padding-right:2px}
+.md-lightbox-zoom{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.14)}
+.md-lightbox-zoom button{color:#d5dbe5;cursor:pointer}
+.md-lightbox-zoom button:hover{background:rgba(255,255,255,.12);color:#fff}
+.md-lightbox-zoom .zoom-val{color:#e7eaf0}
+.md-lightbox-close{width:30px;height:30px;border-radius:8px;color:#d5dbe5;cursor:pointer}
+.md-lightbox-close:hover{background:rgba(255,255,255,.14);color:#fff}
+.md-lightbox-stage{position:relative;flex:1;min-height:0;overflow:auto;display:flex;padding:24px}
+.md-lightbox.has-nav .md-lightbox-stage{padding:24px 56px}
+.md-lightbox-img{
+  flex:none;margin:auto;max-width:100%;max-height:100%;width:auto;height:auto;
+  border-radius:10px;background:#fff;box-shadow:0 16px 48px rgba(0,0,0,.55);
+  user-select:none;
+}
+.md-lightbox-stage.is-zoom .md-lightbox-img{max-width:none;max-height:none}
+.md-lightbox-nav{
+  position:fixed;top:calc(50% + 23px);transform:translateY(-50%);
+  width:38px;height:38px;border-radius:50%;display:grid;place-items:center;
+  background:rgba(22,25,32,.78);border:1px solid rgba(255,255,255,.16);color:#e7eaf0;
+  cursor:pointer;transition:background .12s;
+}
+.md-lightbox-nav:hover{background:rgba(40,46,58,.95);color:#fff}
+.md-lightbox-nav.is-prev{left:14px}
+.md-lightbox-nav.is-prev .ic{transform:rotate(180deg)}
+.md-lightbox-nav.is-next{right:14px}
 
 /* ============ 项目切换条（左栏底部） ============ */
 .proj-dock{
@@ -867,6 +910,7 @@ body.has-web #toast.on{transform:translateY(0)}
   .skeleton i{animation:none}
   .proj-tile.is-line-move::after{animation:none}
   #toast{transition:none}
+  .md-lightbox{animation:none}
 }
 @media (max-width:1000px){
   .search{width:170px}
