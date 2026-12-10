@@ -2,7 +2,7 @@
 
 1. 清空 [PENDING](../../PENDING.md) 中的未完成小问题。
 2. 本地执行构建、`npm test`、文档检查和 Go 测试；查看 [安全债](../security-debt.md) 的复查条件。
-3. 变更通过 PR 的 Windows / macOS CI 后合并，版本号同步 package.json / package-lock.json。
+3. 变更通过 PR 的 CI（Linux 静态检查与 Windows 测试 / 安装验证）后合并，版本号同步 package.json / package-lock.json。
 4. 在合并提交创建 `v<版本>` 标签并推送，等待发布流水线实际完成后核对附件。
 
 只有一个产品：**Lit Explorer**。不提供 Electron、备用版或以框架命名的产品。
