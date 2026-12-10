@@ -56,6 +56,7 @@ jobs:
         with:
           name: windows-packages
           path: dist/*.exe
+          retention-days: 1
           if-no-files-found: error
 
   macos:
@@ -83,6 +84,7 @@ jobs:
         with:
           name: macos-packages
           path: dist/*.dmg
+          retention-days: 1
           if-no-files-found: error
 
   publish:
