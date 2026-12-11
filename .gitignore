@@ -18,3 +18,8 @@ mygo/mygo.json
 
 # 本机云文档联调：真实团队目录与凭据路径，只留在本机
 test/e2e/*.local.json
+
+# 本机 Droid 工作区与个人资料，不进入仓库
+.factory/
+attachments/
+tools/
