@@ -75,16 +75,17 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0}
 }
 body.is-maximized .app{box-shadow:none}
 
-/* 顶栏同时充当标题栏：空白处可拖动窗口 */
+/* 顶栏同时充当标题栏：空白处可拖动窗口。
+   原生宿主优先读取 --app-region（自定义属性会继承），不依赖 CSS.supports；两者都写，兼容旧路径。 */
 .topbar{
   flex:none;height:52px;display:flex;align-items:center;gap:10px;
   padding:0 0 0 14px;background:var(--panel);border-bottom:1px solid var(--line);
-  -webkit-app-region:drag;
+  --app-region:drag;-webkit-app-region:drag;
 }
 .topbar button,
 .topbar input,
 .topbar .search,
-.topbar .brand-sub{-webkit-app-region:no-drag}
+.topbar .brand-sub{--app-region:no-drag;-webkit-app-region:no-drag}
 
 /* 窗口控制按钮 */
 .winctl{display:flex;align-self:stretch;margin-left:6px;-webkit-app-region:no-drag}
