@@ -14,7 +14,7 @@
  *   C3     高亮 Worker 并发初始化不丢语言
  *   C4     重新读取时晚到的旧响应不能覆盖新内容
  *   M1     Markdown 图片：宿主解析出的地址渲染，越界与缺失落成占位
- *   M2     Markdown 元数据与本地链接导航
+ *   M2     Markdown 元数据、正文铺满列宽与本地链接导航
  *   M3     Markdown 图片点击弹出浮层大图预览、缩放、切换与关闭
  *   R2     外部参考目录快捷访问、预览与移除（回放 r2 录制）
  *   R3     快速访问目录在项目根右侧打开，home 回项目根
@@ -374,7 +374,7 @@ async function main() {
     stub.install(ipcMain, ['resolveImages']);
   });
 
-  await run('M2', 'Markdown 元数据与本地链接导航', async () => {
+  await run('M2', 'Markdown 元数据、正文铺满列宽与本地链接导航', async () => {
     const f = await prepare();
     const runPage = await renderer();
     createdWin.setContentSize(1280, 900);
@@ -393,10 +393,35 @@ async function main() {
       const head=document.querySelector('.pane:not(.is-pinned) .pv-head');
       const list=document.querySelector('.cols').getBoundingClientRect();
       const col=document.querySelector('.col').getBoundingClientRect();
-      return {metadata, height:head.getBoundingClientRect().height, visible:col.right>list.left && col.left<list.right};
+      // 把预览列拖宽到超过原先 700px 的版心，正文仍应占满列宽而不是居中留白
+      const pane=document.querySelector('.pane:not(.is-pinned)');
+      const colEl=pane.closest('.pane-col');
+      const grip=colEl.querySelector('.pane-resize');
+      const gr=grip.getBoundingClientRect();
+      const panes=document.querySelector('#panes');
+      const ev=(type,el,x,y)=>el.dispatchEvent(new PointerEvent(type,{
+        bubbles:true,cancelable:true,pointerId:31,button:0,
+        buttons:type==='pointerup'?0:1,clientX:x,clientY:y}));
+      const x=Math.round(gr.left+2), y=Math.round(gr.top+gr.height/2);
+      ev('pointerdown',grip,x,y);
+      ev('pointermove',panes,x-360,y);
+      ev('pointerup',panes,x-360,y);
+      await new Promise(requestAnimationFrame);
+      const wrap=pane.querySelector('.prose-wrap');
+      const prose=pane.querySelector('.prose');
+      const wr=wrap.getBoundingClientRect(), pr=prose.getBoundingClientRect();
+      return {
+        metadata, height:head.getBoundingClientRect().height,
+        visible:col.right>list.left && col.left<list.right,
+        colWidth:Math.round(colEl.getBoundingClientRect().width),
+        wrapWidth:wrap.clientWidth, proseWidth:Math.round(pr.width),
+        proseLeft:Math.round(pr.left-wr.left)
+      };
     })()`);
     ok('YAML 元数据完整展示', result.metadata.includes('name: sample') && result.metadata.includes('version: 2.7.5'), result);
     ok('列头保持单行高度，来源列表可见', result.height <= 50 && result.visible, result);
+    ok('预览列拉宽后 Markdown 正文铺满列宽，不留居中白边',
+      result.wrapWidth > 700 && result.proseWidth === result.wrapWidth && result.proseLeft === 0, result);
     ok('本地相对链接在应用中打开目标预览', true);
   });
 
