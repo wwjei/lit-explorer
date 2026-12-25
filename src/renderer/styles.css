@@ -625,8 +625,9 @@ kbd{
 
 /* ============ Markdown 正文 ============ */
 .prose-wrap{flex:1;min-height:0;overflow:auto}
+/* 正文跟随预览列铺满，列拉宽后不再在两侧留下居中白边 */
 .prose{
-  max-width:700px;margin:0 auto;padding:26px 30px 64px;
+  padding:26px 30px 64px;
   font-size:13.5px;line-height:1.78;color:var(--text);user-select:text;
 }
 .prose>*:first-child{margin-top:0}
